@@ -166,3 +166,7 @@ data/
 # 本地 harness / 工具产物
 .dsh-vision-router/
 .runs/
+
+# 无人值守任务的过程稿：本地留存、不入库
+RUN_LOG.md
+RUN_REPORT.md
