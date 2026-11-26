@@ -621,6 +621,7 @@ class T2IServicePlugin(Star):
             "default_quality": render.default_quality,
             "quality_floor": render.quality_floor,
             "device_scale_factor": render.device_scale_factor,
+            "external_device_scale_factor": render.external_device_scale_factor,
             "full_page": render.full_page,
             "force_type": render.force_type,
             # 面板显示「实际会用的质量」：AstrBot 固定发 40，真正落盘的是抬完下限的值
@@ -628,6 +629,11 @@ class T2IServicePlugin(Star):
             "types": list(RENDER_TYPES),
             "ranges": {
                 "device_scale_factor": {
+                    "min": MIN_DEVICE_SCALE_FACTOR,
+                    "max": MAX_DEVICE_SCALE_FACTOR,
+                    "step": 0.1,
+                },
+                "external_device_scale_factor": {
                     "min": MIN_DEVICE_SCALE_FACTOR,
                     "max": MAX_DEVICE_SCALE_FACTOR,
                     "step": 0.1,
@@ -643,6 +649,7 @@ class T2IServicePlugin(Star):
         default_quality: int,
         default_type: str,
         full_page: bool,
+        external_factor: float,
     ) -> dict[str, object]:
         """把清晰度、质量、格式与整页开关写回插件配置，并立即对后续出图生效。
 
@@ -651,12 +658,14 @@ class T2IServicePlugin(Star):
         """
         render = self.settings.render
         render.device_scale_factor = factor
+        render.external_device_scale_factor = external_factor
         render.quality_floor = quality_floor
         render.default_quality = default_quality
         render.default_type = default_type
         render.full_page = full_page
         server_render = self.server.config.render
         server_render.device_scale_factor = factor
+        server_render.external_device_scale_factor = external_factor
         server_render.quality_floor = quality_floor
         server_render.default_quality = default_quality
         server_render.default_type = default_type
@@ -665,6 +674,7 @@ class T2IServicePlugin(Star):
             {
                 "render": {
                     "device_scale_factor": factor,
+                    "external_device_scale_factor": external_factor,
                     "quality_floor": quality_floor,
                     "default_quality": default_quality,
                     "default_type": default_type,
@@ -674,6 +684,7 @@ class T2IServicePlugin(Star):
         )
         logger.info(
             f"[t2i] 出图参数已更新：{default_type.upper()} · {factor:g}x"
+            f"（外部调用 {external_factor:g}x）"
             f" · 质量下限 {quality_floor} · 默认质量 {default_quality}"
             f" · full_page={'开' if full_page else '关'}"
         )

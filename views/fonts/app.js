@@ -34,6 +34,7 @@ const els = {
   specimenImg: $("specimen-img"),
   clarityScale: $("clarity-scale"),
   clarityScaleNumber: $("clarity-scale-number"),
+  clarityExternalScale: $("clarity-external-scale"),
   clarityQuality: $("clarity-quality"),
   clarityQualityNumber: $("clarity-quality-number"),
   clarityType: $("clarity-type"),
@@ -1322,10 +1323,15 @@ function renderClarityCurrent(settings) {
         });
   els.clarityCurrent.textContent = t(
     "clarity.current",
-    "当前生效：{type} · 清晰度 {scale}x · {quality} · 整页截图 {fullPage}",
+    "当前生效：{type} · 清晰度 {scale}x · 外部调用 {externalScale}x · {quality} · 整页截图 {fullPage}",
     {
       type: type.toUpperCase(),
       scale: Number(settings.device_scale_factor).toFixed(1),
+      externalScale: Number(
+        settings.external_device_scale_factor != null
+          ? settings.external_device_scale_factor
+          : 1,
+      ).toFixed(1),
       quality: qualityText,
       fullPage: settings.full_page
         ? t("clarity.on", "开")
@@ -1346,6 +1352,18 @@ function loadClarityControls(data) {
     if (scaleRange.max != null) el.max = String(scaleRange.max);
     if (scaleRange.step != null) el.step = String(scaleRange.step);
     el.value = String(data.device_scale_factor);
+  }
+  // 外部调用那一路是独立的默认值（1 倍），不能被上面这段按 AstrBot 的倍数覆盖
+  const externalRange = ranges.external_device_scale_factor || {};
+  if (els.clarityExternalScale) {
+    if (externalRange.min != null) els.clarityExternalScale.min = String(externalRange.min);
+    if (externalRange.max != null) els.clarityExternalScale.max = String(externalRange.max);
+    if (externalRange.step != null) els.clarityExternalScale.step = String(externalRange.step);
+    els.clarityExternalScale.value = String(
+      data.external_device_scale_factor != null
+        ? data.external_device_scale_factor
+        : 1,
+    );
   }
   // 滑杆对应「实际生效的质量」：AstrBot 固定发 40，真正落盘的是抬完下限的值，
   // 显示 quality_floor 会让用户以为改了默认质量就能生效
@@ -1445,11 +1463,19 @@ async function saveClarity() {
     toast(t("clarity.invalid", "清晰度与质量都要填数字"), "err");
     return;
   }
+  const externalScale = Number(
+    els.clarityExternalScale ? els.clarityExternalScale.value : NaN,
+  );
+  if (!Number.isFinite(externalScale)) {
+    toast(t("clarity.invalidExternal", "外部出图清晰度要填数字"), "err");
+    return;
+  }
   els.btnClaritySave.disabled = true;
   els.btnClaritySave.textContent = t("clarity.saving", "保存中…");
   try {
     const data = await apiPost("render/settings", {
       device_scale_factor: scale,
+      external_device_scale_factor: externalScale,
       quality,
       default_type: els.clarityType ? els.clarityType.value : undefined,
       full_page: els.clarityFullPage ? els.clarityFullPage.checked : true,
@@ -1461,10 +1487,11 @@ async function saveClarity() {
     toast(
       t(
         "clarity.saved",
-        "已保存：{type} · 清晰度 {scale}x · 质量 {quality}，后续出图立即生效",
+        "已保存：{type} · 清晰度 {scale}x · 外部调用 {externalScale}x · 质量 {quality}，后续出图立即生效",
         {
           type: String(data.default_type || "").toUpperCase(),
           scale: Number(data.device_scale_factor).toFixed(1),
+          externalScale: Number(data.external_device_scale_factor).toFixed(1),
           quality: data.effective_quality,
         },
       ),

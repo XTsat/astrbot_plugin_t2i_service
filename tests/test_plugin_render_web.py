@@ -86,10 +86,15 @@ async def test_save_only_touches_given_fields(monkeypatch):
     monkeypatch.setattr(render_web, "request", _FakeRequest({"device_scale_factor": 2.5}))
     saved: list[tuple] = []
 
-    async def fake_save(factor, quality_floor, default_quality, default_type, full_page):
-        saved.append((factor, quality_floor, default_quality, default_type, full_page))
+    async def fake_save(
+        factor, quality_floor, default_quality, default_type, full_page, external_factor
+    ):
+        saved.append(
+            (factor, quality_floor, default_quality, default_type, full_page, external_factor)
+        )
         return {
             "device_scale_factor": factor,
+            "external_device_scale_factor": external_factor,
             "quality_floor": quality_floor,
             "default_quality": default_quality,
             "default_type": default_type,
@@ -100,6 +105,7 @@ async def test_save_only_touches_given_fields(monkeypatch):
         "astrbot_plugin_t2i_service",
         state=lambda: {
             "device_scale_factor": 2.0,
+            "external_device_scale_factor": 1.5,
             "quality_floor": 85,
             "default_quality": 55,
             "default_type": "png",
@@ -110,8 +116,8 @@ async def test_save_only_touches_given_fields(monkeypatch):
     )
     payload = _payload(await api.page_save())
     assert payload["device_scale_factor"] == 2.5
-    # 格式与整页开关没传，要保持原值而不是被默认值覆盖
-    assert saved == [(2.5, 85, 55, "png", False)]
+    # 格式、整页开关与外部调用清晰度没传，要保持原值而不是被默认值覆盖
+    assert saved == [(2.5, 85, 55, "png", False, 1.5)]
 
 
 async def test_save_writes_format_and_full_page(monkeypatch):
@@ -123,7 +129,9 @@ async def test_save_writes_format_and_full_page(monkeypatch):
     )
     saved: list[tuple] = []
 
-    async def fake_save(factor, quality_floor, default_quality, default_type, full_page):
+    async def fake_save(
+        factor, quality_floor, default_quality, default_type, full_page, external_factor
+    ):
         saved.append((default_type, full_page))
         return {"default_type": default_type, "full_page": full_page}
 
@@ -131,6 +139,7 @@ async def test_save_writes_format_and_full_page(monkeypatch):
         "astrbot_plugin_t2i_service",
         state=lambda: {
             "device_scale_factor": 2.0,
+            "external_device_scale_factor": 1.0,
             "quality_floor": 70,
             "default_quality": 70,
             "default_type": "jpeg",
@@ -142,6 +151,39 @@ async def test_save_writes_format_and_full_page(monkeypatch):
     _payload(await api.page_save())
     # 大小写要归一化，别把 "PNG" 直接写进配置
     assert saved == [("png", False)]
+
+
+async def test_save_writes_external_scale_separately(monkeypatch):
+    """外部调用的清晰度是独立一项：调 AstrBot 出图不能顺手把它改成 2 倍。"""
+    monkeypatch.setattr(
+        render_web,
+        "request",
+        _FakeRequest({"device_scale_factor": 2.0, "external_device_scale_factor": 2.5}),
+    )
+    saved: list[tuple] = []
+
+    async def fake_save(
+        factor, quality_floor, default_quality, default_type, full_page, external_factor
+    ):
+        saved.append((factor, external_factor))
+        return {"device_scale_factor": factor, "external_device_scale_factor": external_factor}
+
+    api = RenderWebApi(
+        "astrbot_plugin_t2i_service",
+        state=lambda: {
+            "device_scale_factor": 2.0,
+            "external_device_scale_factor": 1.0,
+            "quality_floor": 70,
+            "default_quality": 70,
+            "default_type": "jpeg",
+            "full_page": True,
+        },
+        save=fake_save,
+        preview=lambda *args, **kwargs: None,  # type: ignore[arg-type]
+    )
+    payload = _payload(await api.page_save())
+    assert saved == [(2.0, 2.5)]
+    assert payload["external_device_scale_factor"] == 2.5
 
 
 def _png_bytes(width: int, height: int) -> bytes:

@@ -26,6 +26,13 @@ MIN_DEVICE_SCALE_FACTOR = 1.0
 # 面板、配置页、字体预览自检都按这里的 3.0 显示，三处不能各写一个数字。
 MAX_DEVICE_SCALE_FACTOR = 3.0
 
+# 外部调用（第三方插件直接 POST /text2img/generate，只带 html）的默认清晰度，
+# 必须是 1.0：这类调用方拿像素自己拼版/裁切，一张 1150x850 的卡片按 CSS 像素
+# 往画布上贴，拿到 2 倍图（2300x1700）又不缩放，等于只取左上角四分之一。
+# AstrBot 自己的出图（带 tmpl）只是发到聊天窗口，放大多少都不影响排版，所以
+# 那一路继续用上面的 2.0。
+DEFAULT_EXTERNAL_DEVICE_SCALE_FACTOR = MIN_DEVICE_SCALE_FACTOR
+
 # 输出格式：jpeg 体积小，png 无损但大；配置页、面板与测试出图共用这一份取值表
 RENDER_TYPES = ("jpeg", "png")
 DEFAULT_RENDER_TYPE = "jpeg"
@@ -89,9 +96,14 @@ def _as_float(value: Any, default: float) -> float:
         return default
 
 
-def clamp_device_scale_factor(value: Any) -> float:
-    """归一化渲染清晰度：非法值回落默认，超出范围夹到上下限。"""
-    factor = _as_float(value, DEFAULT_DEVICE_SCALE_FACTOR)
+def clamp_device_scale_factor(
+    value: Any, default: float = DEFAULT_DEVICE_SCALE_FACTOR
+) -> float:
+    """归一化渲染清晰度：非法值回落默认，超出范围夹到上下限。
+
+    ``default`` 只在值非法时生效，外部调用那一路要按自己的默认值（1.0）回落。
+    """
+    factor = _as_float(value, default)
     return min(MAX_DEVICE_SCALE_FACTOR, max(MIN_DEVICE_SCALE_FACTOR, factor))
 
 
@@ -181,6 +193,8 @@ class RenderConfig:
     quality_floor: int = DEFAULT_QUALITY_FLOOR
     # 输出图的设备像素比：请求显式带清晰度参数时以请求为准
     device_scale_factor: float = DEFAULT_DEVICE_SCALE_FACTOR
+    # 第三方插件直连出图（只带 html、不带 tmpl）时的设备像素比，默认 1.0
+    external_device_scale_factor: float = DEFAULT_EXTERNAL_DEVICE_SCALE_FACTOR
     full_page: bool = True
     # 请求固定自带 type=jpeg 时是否仍按 default_type 出图。AstrBot 每次请求都写死
     # type=jpeg，不强制的话配置页与面板里选 png 其实永远不生效
@@ -301,6 +315,10 @@ class T2IConfig:
             ),
             device_scale_factor=clamp_device_scale_factor(
                 render_raw.get("device_scale_factor")
+            ),
+            external_device_scale_factor=clamp_device_scale_factor(
+                render_raw.get("external_device_scale_factor"),
+                DEFAULT_EXTERNAL_DEVICE_SCALE_FACTOR,
             ),
             full_page=_as_bool(render_raw.get("full_page"), True),
             force_type=_as_bool(render_raw.get("force_type"), False),

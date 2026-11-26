@@ -166,6 +166,27 @@ def test_device_scale_factor_defaults_and_coercion():
     )
 
 
+def test_external_device_scale_factor_defaults_to_one():
+    """外部调用（第三方插件直连）默认 1 倍：它们按 CSS 像素拼版，2 倍会被裁。"""
+    assert T2IConfig.from_raw({}).render.external_device_scale_factor == 1.0
+    # 非法值回落到 1.0，而不是 AstrBot 那一路的 2.0
+    assert (
+        T2IConfig.from_raw({"render": {"external_device_scale_factor": "abc"}})
+        .render.external_device_scale_factor
+        == 1.0
+    )
+    assert (
+        T2IConfig.from_raw({"render": {"external_device_scale_factor": "2.5"}})
+        .render.external_device_scale_factor
+        == 2.5
+    )
+    assert (
+        T2IConfig.from_raw({"render": {"external_device_scale_factor": 9}})
+        .render.external_device_scale_factor
+        == 3.0
+    )
+
+
 def test_quality_floor_is_bounded_and_defaults_to_70():
     assert T2IConfig.from_raw({}).render.quality_floor == 70
     assert T2IConfig.from_raw({"render": {"quality_floor": "0"}}).render.quality_floor == 0

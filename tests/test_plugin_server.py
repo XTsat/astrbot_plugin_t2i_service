@@ -608,17 +608,52 @@ async def test_port_held_by_previous_instance_is_reported_as_own_service(
 # ------------------------------------------------------------ 输出清晰度
 
 
-async def test_generate_uses_configured_scale_factor(client):
-    """AstrBot 请求不带清晰度参数时，配置里的像素比要真正落到渲染参数上。"""
+async def test_astrbot_request_uses_internal_scale_factor(client):
+    """带 tmpl 的是 AstrBot 自己的出图：不带清晰度参数时用配置里的两倍。"""
     test_client, _, renderer = client
     resp = await test_client.post(
         "/text2img/generate",
-        json={"html": "<p>x</p>", "options": {"type": "png", "full_page": True}},
+        json={
+            "tmpl": "<p>{{ t }}</p>",
+            "tmpldata": {"t": "x"},
+            "options": {"type": "png", "full_page": True},
+        },
     )
     assert resp.status == 200
     options = [call for name, call in renderer.calls if name == "html2pic"][-1]
     assert options.device_scale_factor == 2.0
     assert options.device_scale_factor_level is None
+
+
+async def test_external_html_request_uses_one_to_one_pixels(client):
+    """第三方插件直连（只给 html）默认 1 倍：它们按 CSS 像素自己拼版，2 倍会只剩左上角。"""
+    test_client, _, renderer = client
+    resp = await test_client.post("/text2img/generate", json={"html": "<p>x</p>"})
+    assert resp.status == 200
+    options = [call for name, call in renderer.calls if name == "html2pic"][-1]
+    assert options.device_scale_factor == 1.0
+    assert options.device_scale_factor_level is None
+
+
+async def test_external_scale_factor_is_configurable(client):
+    test_client, server, renderer = client
+    server.config.render.external_device_scale_factor = 1.5
+    resp = await test_client.post("/text2img/generate", json={"html": "<p>x</p>"})
+    assert resp.status == 200
+    options = [call for name, call in renderer.calls if name == "html2pic"][-1]
+    assert options.device_scale_factor == 1.5
+
+
+async def test_external_request_can_still_ask_for_more_pixels(client):
+    """外部调用自己要 2 倍时以请求为准，配置项的 1 倍不能把它顶掉。"""
+    test_client, _, renderer = client
+    resp = await test_client.post(
+        "/text2img/generate",
+        json={"html": "<p>x</p>", "options": {"device_scale_factor": 2.0}},
+    )
+    assert resp.status == 200
+    options = [call for name, call in renderer.calls if name == "html2pic"][-1]
+    assert options.device_scale_factor == 2.0
 
 
 async def test_request_scale_level_wins_over_configured_factor(client):

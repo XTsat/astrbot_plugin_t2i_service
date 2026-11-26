@@ -21,6 +21,7 @@ from pathlib import Path
 from astrbot.api import logger
 
 from t2i_plugin.config import (
+    DEFAULT_EXTERNAL_DEVICE_SCALE_FACTOR,
     MAX_DEVICE_SCALE_FACTOR,
     MAX_QUALITY,
     MIN_DEVICE_SCALE_FACTOR,
@@ -123,6 +124,14 @@ class RenderWebApi:
         # 只传了其中一两项时，其余沿用当前值：页面上改一个滑块不该把别的重置
         raw_factor = payload.get("device_scale_factor", current["device_scale_factor"])
         factor = clamp_device_scale_factor(raw_factor)
+        # 外部调用那一路要单独设：它默认 1 倍，别让面板保存时把它顶成 AstrBot 的倍数
+        external_factor = clamp_device_scale_factor(
+            payload.get(
+                "external_device_scale_factor",
+                current.get("external_device_scale_factor"),
+            ),
+            DEFAULT_EXTERNAL_DEVICE_SCALE_FACTOR,
+        )
         # 面板只有一个「质量」滑块：它同时写默认质量与质量下限，否则两个值打架时
         # 用户看到 80、实际按 70 出图。没传质量时两个字段各自保留原值
         if "quality" in payload:
@@ -143,7 +152,12 @@ class RenderWebApi:
         )
         try:
             saved = await self.save(
-                factor, quality_floor, default_quality, render_type, full_page
+                factor,
+                quality_floor,
+                default_quality,
+                render_type,
+                full_page,
+                external_factor,
             )
         except Exception as exc:  # noqa: BLE001 - 保存失败要把原因回给页面
             logger.warning(f"[t2i] 保存出图参数失败：{exc}")

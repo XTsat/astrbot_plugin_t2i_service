@@ -242,10 +242,12 @@
             这里直接填数字，改完点「保存并生效」立即对后续出图生效。清晰度是渲染时的像素倍数：
             <code>1</code> 与旧版一致（图小、手机端放大后发糊），<code>2</code> 表示两倍像素。
             质量是 JPEG 压缩强度，越低越糊、图片也越小；PNG 无损，质量对它不生效。
+            第三方插件直连出图单独有一套清晰度，默认 <code>1</code> 倍——它们按 CSS
+            像素自己拼版，给两倍图会被当成一倍贴上去。
           </p>
           <div class="clarity-grid">
             <label class="field-block">
-              <span data-i18n="clarity.scaleLabel">清晰度（像素倍数）</span>
+              <span data-i18n="clarity.scaleLabel">AstrBot 出图清晰度（像素倍数）</span>
               <div class="field-row">
                 <input
                   id="clarity-scale"
@@ -266,6 +268,24 @@
                   data-i18n-aria-label="clarity.scaleAria"
                 />
                 <span class="unit">x</span>
+              </div>
+            </label>
+            <label class="field-block">
+              <span data-i18n="clarity.externalScaleLabel">外部插件出图清晰度（像素倍数）</span>
+              <div class="field-row">
+                <input
+                  id="clarity-external-scale"
+                  type="number"
+                  min="1"
+                  max="3"
+                  step="0.1"
+                  value="1"
+                  data-i18n-aria-label="clarity.externalScaleAria"
+                />
+                <span class="unit">x</span>
+                <span class="muted small" data-i18n="clarity.externalScaleHint">
+                  第三方插件直连出图用，默认 1 倍
+                </span>
               </div>
             </label>
             <label class="field-block">

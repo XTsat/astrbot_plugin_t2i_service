@@ -369,13 +369,23 @@ class T2IHttpServer:
             return self.browser_manager.is_installed()
         return True
 
-    def _build_options(self, raw_options: dict | None) -> ScreenshotOptions:
+    def _build_options(
+        self, raw_options: dict | None, *, external: bool = False
+    ) -> ScreenshotOptions:
         render_cfg = self.config.render
+        # 外部调用（第三方插件直连出图）拿像素自己拼版，画布按 CSS 像素一比一建，
+        # 给 2 倍图会被当成 1 倍贴上去、只剩左上角，所以那一路单独取配置项；
+        # AstrBot 自己的出图只是发到聊天窗口，放大到 2 倍只影响清晰度。
+        scale_factor = (
+            render_cfg.external_device_scale_factor
+            if external
+            else render_cfg.device_scale_factor
+        )
         base = ScreenshotOptions(
             type=render_cfg.default_type,  # type: ignore[arg-type]
             quality=render_cfg.default_quality or None,
             full_page=render_cfg.full_page,
-            device_scale_factor=render_cfg.device_scale_factor,
+            device_scale_factor=scale_factor,
         ).model_dump()
         request_options = dict(raw_options or {})
         # AstrBot 会自带 type/quality 但从不带清晰度；请求只要显式指定了档位或
@@ -485,7 +495,9 @@ class T2IHttpServer:
             return self._error(400, "options must be an object")
 
         try:
-            options = self._build_options(raw_options)
+            # 带 tmpl 的是 AstrBot 主程序的出图契约（内置/自定义模板），其余（只给
+            # html）按外部调用处理，两者默认清晰度不同，见 _build_options
+            options = self._build_options(raw_options, external=not tmpl)
         except ValidationError as exc:
             return self._error(400, f"invalid options: {exc.errors()[:1]}")
 

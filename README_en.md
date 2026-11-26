@@ -18,7 +18,7 @@ Renders HTML / Jinja2 templates into images inside the AstrBot process and serve
 - **Rendering timing under your control**: the text-to-image output switch and the word threshold are edited right on the plugin config page, no diving into AstrBot's core config.
 - **Copyable bits sent again as text**: once a reply is rendered into an image, links, code blocks, config lines and file paths can no longer be copied; the plugin sends them again as an extra message (a QQ merged-forward message by default), while the image itself stays unchanged. Pick which kinds to detect, so links alone are fine.
 - **Rendering stays available**: while local rendering is unavailable, requests are proxied to the fallback endpoint so text-to-image keeps working in chat.
-- **Adjustable output sharpness**: images render at 2x pixels and quality 70 by default, so text stays crisp when zoomed in on a phone. Both are plain numbers rather than fixed presets, the output format can be JPEG or PNG, and full-page capture can be toggled: change them in "T2I Service Panel → Overview → Output sharpness", press "Test render" to see the result on the spot (it shows the image's pixel size and file size), and "Save and apply" to use them for the next render. The same values are also on the plugin config page; sharpness 1 with quality floor 0 gives the old look back.
+- **Adjustable output sharpness**: images render at 2x pixels and quality 70 by default, so text stays crisp when zoomed in on a phone. Both are plain numbers rather than fixed presets, the output format can be JPEG or PNG, and full-page capture can be toggled: change them in "T2I Service Panel → Overview → Output sharpness", press "Test render" to see the result on the spot (it shows the image's pixel size and file size), and "Save and apply" to use them for the next render. The same values are also on the plugin config page; sharpness 1 with quality floor 0 gives the old look back. Third-party plugins that call the render endpoint directly have their own **external output sharpness**, 1x by default: they lay out and crop pixel by pixel, so a 2x image gets pasted as if it were 1x and only its top-left corner survives.
 - **Status at a glance**: `/t2i_status` reports the service, the browser, system libraries, the endpoint and render stats; `/t2i_test` renders a card on the spot.
 - **Same interface as upstream**: AstrBot and any compatible client need no code changes.
 
@@ -155,7 +155,7 @@ Decide right on the plugin config page when AstrBot renders a reply into an imag
 | Launch Chromium with `--no-sandbox` (`no_sandbox`) | switch | on | Required for root deployments; turn off only for non-root with a sandbox |
 
 <details>
-<summary>Other rendering options (8)</summary>
+<summary>Other rendering options (9)</summary>
 
 | Option | Type | Default | Description |
 | --- | --- | --- | --- |
@@ -165,7 +165,8 @@ Decide right on the plugin config page when AstrBot renders a reply into an imag
 | Force the configured format (`force_type`) | switch | off | When on, the configured format wins and the request only decides quality; otherwise AstrBot's `jpeg` overrides it |
 | Default JPEG quality (`default_quality`) | number | `40` | `0`–`100`, jpeg only; used when the request has no quality |
 | JPEG quality floor (`quality_floor`) | number | `70` | A requested quality below this is raised to it (AstrBot always sends 40); `0` keeps whatever the request asks for |
-| Output sharpness (`device_scale_factor`) | number | `2` | Pixel multiplier for rendering, `1`–`3`: higher means crisper text but larger images and slower renders; `1` matches the old behaviour; very long replies step down one level so they still render |
+| AstrBot output sharpness (`device_scale_factor`) | number | `2` | Pixel multiplier for AstrBot's own renders (bundled templates, text-to-image replies), `1`–`3`: higher means crisper text but larger images and slower renders; `1` matches the old behaviour; very long replies step down one level so they still render |
+| External output sharpness (`external_device_scale_factor`) | number | `1` | Pixel multiplier for third-party plugins that call the endpoint directly (a request with `html` and no `tmpl`), `1`–`3`: they lay out and crop by CSS pixel, so a larger factor gets pasted as if it were 1x and only the top-left corner survives; a sharpness sent by the request still wins |
 | Full-page screenshots by default (`full_page`) | switch | on | Off captures only the viewport, so long text may be cut off |
 
 </details>
