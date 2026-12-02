@@ -231,7 +231,7 @@ class T2IServicePlugin(Star):
 
     async def initialize(self) -> None:
         """插件启用时：清理孤儿进程、启动内嵌服务。"""
-        # 核心层不能 import astrbot（独立服务形态要复用它，见 AGENTS.md 2.2），
+        # 核心层不能 import astrbot（独立服务形态要复用它，见 docs/structure.md），
         # 日志出口靠这里注入：把 astrbot.api.logger 交给核心层，渲染/清理日志才和
         # 插件层走同一个宿主 logger；[t2i] 前缀由注入时统一补，核心层消息里不用再写。
         try:
@@ -1261,7 +1261,7 @@ def _copy_extra_label(mode: str) -> str:
 
 
 def _plugin_version() -> str:
-    """从 metadata.yaml 读插件版本（唯一版本源，见 AGENTS.md 7.1）。
+    """从 metadata.yaml 读插件版本（唯一版本源，见 docs/changelog.md）。
 
     不在代码里手写版本常量：手写值会与 metadata.yaml 漂移，
     状态卡片和 WebUI 页面就会显示错误版本号。

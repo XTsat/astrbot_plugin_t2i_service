@@ -1,7 +1,7 @@
 """核心层统一日志出口：不依赖任何日志库，由宿主注入。
 
 上架规范要求插件只能用 ``astrbot.api`` 的 logger；而核心层还要被独立服务
-（FastAPI）复用，不能 import ``astrbot``（见 AGENTS.md 2.2）。两者的折中就是
+（FastAPI）复用，不能 import ``astrbot``（见 docs/structure.md）。两者的折中就是
 「核心层只留一个可注入的出口」：
 
 * 插件模式：``main.py`` 在 ``initialize()`` 里把 ``astrbot.api.logger`` 注入进来，
