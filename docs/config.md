@@ -158,4 +158,6 @@ await _save_config(core_config)
 
 **配置读取**：唯一入口 `T2IConfig.from_raw(dict(self._raw_config))`，产出嵌套 dataclass（`ServerConfig` / `RenderConfig` / `BrowserConfig` / `EndpointConfig` / `OutputConfig` / `StorageConfig` / `FontsConfig` / `TemplatesConfig`）；`_conf_schema.json` 的默认值即对外契约，`T2IConfig` 必须与之一致。新增配置项顺序：先 `_conf_schema.json` 补 schema，再 `t2i_plugin/config.py` 加字段与默认值，最后补 README 配置表。
 
+**组名词表偏差（有意保留）**：上游建议把组名收敛到「基础 / 触发 / 输出 / 数据 / 高级 / 调试」这套词表。本项目按**子系统**分组（`server` / `render` / `browser` / `endpoint` / `output` / `storage` / `fonts` / `templates`），与本插件「插件层 + 核心层」的落点和 README 八个小节一一对应；改成通用词表等于配置项改名（`server.port` → 别的前缀），是破坏性迁移，**不做**。新加的配置项挂进现有八组，不要自创第九组。
+
 **分组与折叠现状**：八段就是八个 `object` 组，README 分类名与组名一致；存量没有写 `collapsed`，**不为套折叠规则重排现有配置**，后续某段新增到读起来太长时再按上文规则折。

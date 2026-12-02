@@ -75,11 +75,12 @@
 - [ ] 用了新版才有的字段/能力 → `astrbot_version` 已写下限
 - [ ] 没有出现官方文档里不存在的自造字段
 
-## 本项目：字段现状与待办
+## 本项目：字段现状
 
-当前 `metadata.yaml`：`name: astrbot_plugin_t2i_service`、`display_name: AstrBot 文转图服务 (T2I Service)`、`desc`、`short_desc`、`version`（唯一版本源，`vX.Y.Z`）、`author`、`repo`、`astrbot_version: ">=4.16,<5"`、`social_link`、`tags`。
+当前 `metadata.yaml`：`name: astrbot_plugin_t2i_service`、`display_name: AstrBot 文转图服务 (T2I Service)`、`desc`、`short_desc`、`version`（唯一版本源，`vX.Y.Z`）、`author`、`repo`、`astrbot_version: ">=4.16,<5"`、`category: media`、`social_link`、`tags`。
 
 - **`repo` 必须指向本仓库自己**（`https://github.com/XTsat/astrbot_plugin_t2i_service`），指向上游会更新失败——上游仓库没有 `metadata.yaml`。文件里已带注释说明，不要删。
-- **`category` 目前未填**：本插件做的是 HTML/模板 → 图片的渲染服务，按上文分类表建议 `media`；补这个字段时只加它一个，别顺手改 `author`（改 `author` 等于换插件身份，老用户更新会断）。
-- **`tags` 目前是「文转图 / t2i / 渲染 / text2image」**：按上文「一标签一概念」口径，「文转图」「text2image」「t2i」互为同义词重复，拆分/收敛属于市场检索口径调整，改动前先跟用户确认。
-- 新增只用新版才有的能力（如 `views` 的 ChatUI target）时，`astrbot_version` 要写下限——旧版静默忽略未知字段。
+- **`category: media`**：本插件做 HTML/模板 → 图片的渲染，归属「媒体」。改动分类要等市场源重新收录才在客户端生效，发布说明里提一句。
+- **`tags`**：全量关键词、一个标签一个概念——`文转图` / `渲染` / `图片` / `HTML` / `模板` / `字体` / `浏览器` / `text2image`。前七项覆盖转图、字体供给、浏览器安装、模板三条能力线；`text2image` 保留是为了英文检索命中（与 `文转图` 同概念，不做进一步合并）。新增能力时补对应关键词，不要写「A+B」式复合词或整句。
+- 只用新版才有的能力（如 `views` 的 ChatUI target）时，`astrbot_version` 要写下限——旧版静默忽略未知字段。
+- 不要改 `author`：改它等于换插件身份，老用户的更新会断。

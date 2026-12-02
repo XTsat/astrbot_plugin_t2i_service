@@ -8,9 +8,15 @@ author: XTsat
 # （上游没有 metadata.yaml），因此这里必须保持为自己的仓库。
 repo: https://github.com/XTsat/astrbot_plugin_t2i_service
 astrbot_version: ">=4.16,<5"
+# 市场分类：单值 ID，取 media（图片生成）。tags 是全量搜索关键词，一个标签一个概念
+category: media
 social_link: https://xtsat.cc.cd/posts/202607031752.html
 tags:
   - 文转图
-  - t2i
   - 渲染
+  - 图片
+  - HTML
+  - 模板
+  - 字体
+  - 浏览器
   - text2image
