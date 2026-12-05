@@ -45,6 +45,29 @@ def playwright_pip_available() -> bool:
     return importlib.util.find_spec("playwright") is not None
 
 
+# requirements.txt 读不到时的兜底版本；正常从插件根的 requirements.txt 取，
+# 避免版本号在代码与依赖声明里各写一份。
+PIP_SPEC_FALLBACK = "playwright==1.64.1"
+
+
+def playwright_pip_spec() -> str:
+    """从插件根 ``requirements.txt`` 取 playwright 的安装规格（含固定版本）。"""
+    requirements = Path(__file__).resolve().parent.parent / "requirements.txt"
+    try:
+        for raw in requirements.read_text(encoding="utf-8").splitlines():
+            line = raw.split("#", 1)[0].strip()
+            if line.lower().startswith("playwright"):
+                return line.replace(" ", "")
+    except OSError:  # pragma: no cover - 打包异常时退回兜底
+        pass
+    return PIP_SPEC_FALLBACK
+
+
+def pip_install_available() -> bool:
+    """当前 Python 环境能否执行 ``python -m pip install``。"""
+    return importlib.util.find_spec("pip") is not None
+
+
 def parse_missing_shared_libs(ldd_output: str) -> list[str]:
     """从 ``ldd`` 输出里抽出缺少的 soname（去重、保持出现顺序）。
 
@@ -168,13 +191,16 @@ class BrowserManager:
         download_host: str = "",
         executable_path: str = "",
         install_timeout_seconds: int = 900,
+        pip_index_url: str = "",
     ) -> None:
         self.browsers_path = Path(browsers_path)
         self.download_host = download_host
         self.executable_path = executable_path
         self.install_timeout_seconds = install_timeout_seconds
+        self.pip_index_url = pip_index_url
         self.install_state = InstallState()
         self.deps_state = InstallState()
+        self.pip_state = InstallState()
         self._install_task: asyncio.Task | None = None
         self._deps_task: asyncio.Task | None = None
 
@@ -257,6 +283,7 @@ class BrowserManager:
         missing_libs = self.missing_shared_libs()
         return {
             "pip_playwright": playwright_pip_available(),
+            "pip_installable": pip_install_available(),
             "browsers_path": str(self.browsers_path),
             "chromium_path": str(self.find_chromium() or ""),
             "installed": self.is_installed(),
@@ -270,6 +297,7 @@ class BrowserManager:
             ),
             "install": self.install_state.as_dict(),
             "deps": self.deps_state.as_dict(),
+            "pip": self.pip_state.as_dict(),
         }
 
     # ------------------------------------------------------------------ 安装
@@ -414,6 +442,94 @@ class BrowserManager:
             if task is not None and not task.done():
                 task.cancel()
             setattr(self, attr, None)
+
+    # ------------------------------------------------------------ playwright 包
+
+    async def install_playwright_pip(self) -> tuple[bool, str]:
+        """补装 Python 包 playwright。返回 (成功?, 说明)。
+
+        AstrBot 的 pip 包在容器层，容器重建/升级镜像后会随镜像层一起丢失；
+        插件目录与浏览器在挂载卷里反而还在。缺包时本地渲染整条链路不可用，
+        所以启动自检发现缺包就在这里后台补装，而不是等用户重装插件。
+        """
+        if playwright_pip_available():
+            self.pip_state = InstallState(
+                status=DONE,
+                message="playwright 已安装",
+                started_at=time.time(),
+                finished_at=time.time(),
+            )
+            return True, self.pip_state.message
+        if self.pip_state.running:
+            return False, "已有 playwright 安装任务在进行中"
+        if not pip_install_available():
+            self.pip_state = InstallState(
+                status=FAILED,
+                message="未安装 pip，无法自动补装 playwright；请重装本插件让 AstrBot 安装依赖",
+                started_at=time.time(),
+                finished_at=time.time(),
+            )
+            logger.warning(f"[t2i] {self.pip_state.message}")
+            return False, self.pip_state.message
+
+        spec = playwright_pip_spec()
+        self.pip_state = InstallState(
+            status=RUNNING, message=f"正在安装 {spec}…", started_at=time.time()
+        )
+        logger.info(f"[t2i] 正在自动补装 {spec}（容器重建后 pip 包会丢失）")
+        env = os.environ.copy()
+        if self.pip_index_url:
+            env["PIP_INDEX_URL"] = self.pip_index_url
+        try:
+            code, _ = await asyncio.wait_for(
+                self._run_command(
+                    [
+                        sys.executable,
+                        "-m",
+                        "pip",
+                        "install",
+                        "--disable-pip-version-check",
+                        "--no-input",
+                        spec,
+                    ],
+                    env,
+                    state=self.pip_state,
+                ),
+                timeout=self.install_timeout_seconds,
+            )
+        except asyncio.TimeoutError:
+            self.pip_state.status = FAILED
+            self.pip_state.finished_at = time.time()
+            self.pip_state.message = (
+                f"playwright 安装超时（>{self.install_timeout_seconds}s），"
+                "请检查网络或 pip 源"
+            )
+            logger.warning(f"[t2i] {self.pip_state.message}")
+            return False, self.pip_state.message
+        except FileNotFoundError as exc:  # pragma: no cover - 环境异常
+            self.pip_state.status = FAILED
+            self.pip_state.finished_at = time.time()
+            self.pip_state.message = f"无法启动 pip 进程：{exc}"
+            logger.warning(f"[t2i] {self.pip_state.message}")
+            return False, self.pip_state.message
+
+        self.pip_state.finished_at = time.time()
+        importlib.invalidate_caches()
+        if playwright_pip_available():
+            self.pip_state.status = DONE
+            self.pip_state.message = (
+                f"playwright 已补装，用时 {self.pip_state.elapsed:.0f}s"
+            )
+            logger.info(f"[t2i] {self.pip_state.message}")
+            return True, self.pip_state.message
+
+        self.pip_state.status = FAILED
+        tail = " | ".join(self.pip_state.log_tail[-3:]) or "无输出"
+        self.pip_state.message = (
+            f"playwright 安装后仍不可用（退出码 {code}，{tail}）"
+        )
+        logger.warning(f"[t2i] {self.pip_state.message}")
+        return False, self.pip_state.message
 
     # -------------------------------------------------------------- 系统依赖
 

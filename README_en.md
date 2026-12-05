@@ -90,6 +90,7 @@ The plugin config page shows the eight groups below; each group lists its common
 | --- | --- | --- | --- |
 | Browser install directory (`browsers_path`) | text | empty | Empty uses the plugin data directory, which survives reinstalling |
 | Playwright download host (`download_host`) | text | `https://cdn.npmmirror.com/binaries/playwright` | npmmirror by default; empty uses the official CDN |
+| pip index for reinstalling playwright (`pip_index_url`) | text | `https://pypi.tuna.tsinghua.edu.cn/simple` | Auto-reinstalls dependencies after a container rebuild; empty uses the default pip source |
 | Custom Chromium executable (`executable_path`) | text | empty | Fill in to reuse an existing Chromium; the plugin then skips downloading |
 | Install missing system libraries automatically (`auto_install_deps`) | switch | on | Installs missing libraries on demand (needs root plus `apt-get`/`dnf`) |
 | Clean up leftover Chromium on startup (`cleanup_orphans`) | switch | on | Reclaims browser processes left behind by a killed plugin |

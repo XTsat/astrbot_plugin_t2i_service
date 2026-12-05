@@ -28,6 +28,12 @@
         "hint": "默认走 npmmirror 镜像，国内下载更快；留空则用官方 CDN。",
         "default": "https://cdn.npmmirror.com/binaries/playwright"
       },
+      "pip_index_url": {
+        "description": "补装 playwright 的 pip 源",
+        "type": "string",
+        "hint": "容器重建/升级镜像后 pip 包会丢失，插件启动时按这里自动补装 playwright。默认清华镜像；留空则用 pip 默认源。",
+        "default": "https://pypi.tuna.tsinghua.edu.cn/simple"
+      },
       "executable_path": {
         "description": "自定义 Chromium 可执行文件路径",
         "type": "string",

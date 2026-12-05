@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import importlib
 import os
 import re
 import time
@@ -50,6 +51,41 @@ except ModuleNotFoundError:  # pragma: no cover - 取决于运行环境
 
 class PlaywrightNotInstalledError(RuntimeError):
     """Python 包 playwright 或 Chromium 浏览器不可用。"""
+
+
+def refresh_playwright_import() -> bool:
+    """重新尝试导入 playwright，成功返回 True。
+
+    模块顶部的 import 是进程级的：插件加载时缺包会把 ``PLAYWRIGHT_AVAILABLE``
+    永久钉成 False，即使随后由自愈逻辑装上包也不会自己恢复。首次渲染前再尝试
+    一次导入，让「启动后补装」不需要重启 AstrBot 就能生效。
+    """
+    global PLAYWRIGHT_AVAILABLE, TargetClosedError
+    global Browser, BrowserContext, Page, Playwright, async_playwright
+
+    if PLAYWRIGHT_AVAILABLE:
+        return True
+    importlib.invalidate_caches()
+    try:
+        from playwright._impl._errors import TargetClosedError as _TargetClosedError
+        from playwright.async_api import (
+            Browser as _Browser,
+            BrowserContext as _BrowserContext,
+            Page as _Page,
+            Playwright as _Playwright,
+            async_playwright as _async_playwright,
+        )
+    except ImportError:
+        return False
+
+    TargetClosedError = _TargetClosedError
+    Browser = _Browser
+    BrowserContext = _BrowserContext
+    Page = _Page
+    Playwright = _Playwright
+    async_playwright = _async_playwright
+    PLAYWRIGHT_AVAILABLE = True
+    return True
 
 
 class FloatRect(TypedDict):
@@ -240,10 +276,11 @@ class Text2ImgRender:
         Raises:
             PlaywrightNotInstalledError: playwright 未安装。
         """
-        if not PLAYWRIGHT_AVAILABLE:
+        if not refresh_playwright_import():
             raise PlaywrightNotInstalledError(
-                "未安装 Python 包 playwright，请在 AstrBot 环境执行 "
-                "`pip install playwright`（或重装本插件以自动安装依赖）。"
+                "未安装 Python 包 playwright，本地渲染不可用。"
+                "插件会尝试自动补装；若持续失败请重装本插件或执行 "
+                "`pip install playwright`。"
             )
 
         if self.playwright is None:

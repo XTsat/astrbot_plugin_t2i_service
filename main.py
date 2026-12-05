@@ -59,7 +59,10 @@ from t2i_core.logger import (  # noqa: E402
     reset_logger as reset_core_logger,
     set_logger as set_core_logger,
 )
-from t2i_core.render import Text2ImgRender  # noqa: E402
+from t2i_core.render import (  # noqa: E402
+    Text2ImgRender,
+    refresh_playwright_import,
+)
 from t2i_core.util import cleanup_expired_files  # noqa: E402
 from t2i_plugin.browser import (  # noqa: E402
     DONE,
@@ -67,6 +70,7 @@ from t2i_plugin.browser import (  # noqa: E402
     InstallState,
     deps_install_available,
     playwright_pip_available,
+    playwright_pip_spec,
 )
 from t2i_plugin.card import (  # noqa: E402
     FONT_SPECIMEN_WIDTH,
@@ -160,6 +164,7 @@ class T2IServicePlugin(Star):
             download_host=self.settings.browser.download_host,
             executable_path=self.settings.browser.executable_path,
             install_timeout_seconds=self.settings.browser.install_timeout_seconds,
+            pip_index_url=self.settings.browser.pip_index_url,
         )
 
         self.renderer = Text2ImgRender(
@@ -247,7 +252,7 @@ class T2IServicePlugin(Star):
 
         self._apply_fonts_config()
 
-        self._schedule_deps_install()
+        self._schedule_self_heal()
 
         # 先把「渲染时机」写进 AstrBot 主配置：AstrBot 的 t2i 总开关在每条消息处理
         # 时现读，写完即生效；字数阈值被 AstrBot 在启动时缓存，阈值改动要等下次
@@ -297,6 +302,35 @@ class T2IServicePlugin(Star):
         self._background_tasks.add(task)
         task.add_done_callback(self._background_tasks.discard)
         return task
+
+    def _schedule_self_heal(self) -> None:
+        """启动自检：缺 playwright 包或 Chromium 系统库时在后台补齐。
+
+        AstrBot 的 pip 包在容器层，容器重建/升级镜像后会随镜像层丢失，而插件
+        目录与浏览器在挂载卷里还在。缺包时整条本地渲染链路不可用、请求会静默
+        回落成 AstrBot 的默认渲染，所以这里在启动时主动补包，补完再补系统库。
+        """
+        if not playwright_pip_available():
+            logger.warning(
+                f"[t2i] 本地渲染不可用：未安装 {playwright_pip_spec()}"
+                "（容器重建/升级镜像后 pip 包会丢失），正在后台自动补装…"
+            )
+            self._spawn(self._self_heal_playwright())
+            return
+        self._schedule_deps_install()
+
+    async def _self_heal_playwright(self) -> None:
+        ok, message = await self.browser_manager.install_playwright_pip()
+        if not ok:
+            logger.warning(f"[t2i] playwright 自愈失败：{message}")
+            return
+        if not refresh_playwright_import():
+            logger.warning(
+                "[t2i] playwright 已补装但重新导入失败；请重启 AstrBot 让本地渲染恢复"
+            )
+            return
+        logger.info("[t2i] playwright 自愈完成，本地渲染已恢复")
+        self._schedule_deps_install()
 
     def _schedule_deps_install(self) -> None:
         """启动时若浏览器缺系统库且允许自动补装，就在后台补一次。
@@ -1022,6 +1056,10 @@ class T2IServicePlugin(Star):
             f"可复制内容补发：{_copy_extra_label(output['copy_extra'])}"
             f"{format_copy_kinds_note(output['copy_kinds'])}",
         ]
+        if browser["pip"]["status"] != "idle":
+            lines.append(
+                f"依赖自愈：{browser['pip']['status']} - {browser['pip']['message']}"
+            )
         if browser["deps"]["status"] != "idle":
             lines.append(
                 f"依赖补装：{browser['deps']['status']} - {browser['deps']['message']}"
@@ -1029,7 +1067,7 @@ class T2IServicePlugin(Star):
         if server["last_error"]:
             lines.append(f"最近错误：{server['last_error']}")
         if not browser["pip_playwright"]:
-            lines.append("提示：重装插件可让 AstrBot 自动安装 playwright 依赖")
+            lines.append("提示：插件启动时会自动补装 playwright；若持续失败请重装插件")
         elif not browser["installed"]:
             lines.append(
                 "提示：发送 /t2i_install 安装 Chromium，"

@@ -16,6 +16,9 @@ from typing import Any
 # server，默认值取能用的那个；用户可改成自建服务地址。
 DEFAULT_FALLBACK_ENDPOINT = "https://t2i.rcfortress.site/text2img"
 DEFAULT_DOWNLOAD_HOST = "https://cdn.npmmirror.com/binaries/playwright"
+# 容器重建后 pip 包会随镜像层丢失，插件启动时自行补装 playwright；默认走国内
+# 镜像，否则在受限网络里 pip install 可能十几分钟都下不完 48 MB 的 wheel。
+DEFAULT_PIP_INDEX_URL = "https://pypi.tuna.tsinghua.edu.cn/simple"
 DEFAULT_PORT = 8999
 
 # 输出清晰度：渲染时的设备像素比。1.0 是浏览器 CSS 像素一比一（旧默认，手机端
@@ -207,6 +210,7 @@ class BrowserConfig:
 
     browsers_path: str = ""
     download_host: str = DEFAULT_DOWNLOAD_HOST
+    pip_index_url: str = DEFAULT_PIP_INDEX_URL
     executable_path: str = ""
     auto_install_deps: bool = True
     cleanup_orphans: bool = True
@@ -328,6 +332,9 @@ class T2IConfig:
             browsers_path=_as_str(browser_raw.get("browsers_path")),
             download_host=_as_str(
                 browser_raw.get("download_host"), DEFAULT_DOWNLOAD_HOST
+            ),
+            pip_index_url=_as_str(
+                browser_raw.get("pip_index_url"), DEFAULT_PIP_INDEX_URL
             ),
             executable_path=_as_str(browser_raw.get("executable_path")),
             auto_install_deps=_as_bool(browser_raw.get("auto_install_deps"), True),

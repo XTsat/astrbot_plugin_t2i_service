@@ -134,7 +134,7 @@
 |---|---|---|
 | `server` | `enabled`、`host`、`port`、`auth_token`、`fallback_enabled`、`fallback_endpoint` | 内嵌 HTTP 服务 |
 | `render` | `concurrency`、`no_sandbox`、`idle_timeout_seconds`、`prelaunch`、`default_type`、`force_type`、`default_quality`、`quality_floor`、`device_scale_factor`、`external_device_scale_factor`、`full_page` | 渲染行为 |
-| `browser` | `browsers_path`、`download_host`、`executable_path`、`auto_install_deps`、`cleanup_orphans`、`install_timeout_seconds` | 浏览器供给 |
+| `browser` | `browsers_path`、`download_host`、`pip_index_url`、`executable_path`、`auto_install_deps`、`cleanup_orphans`、`install_timeout_seconds` | 浏览器供给与启动自愈（补装 playwright / 系统库） |
 | `endpoint` | `auto_configure`、`service_url`、`current_service_url`（展示用，插件回写） | 是否写 AstrBot 主配置 |
 | `output` | `enabled`、`word_threshold`、`copy_extra`、`copy_kinds`、`core_synced`（回写标记，隐藏） | AstrBot 文转图输出：什么时候转图、可复制内容识别哪几类、怎么补发 |
 | `storage` | `image_lifetime_hours`、`cleanup_interval_minutes` | 图片留存与清理 |
