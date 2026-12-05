@@ -1,6 +1,6 @@
 # 代码规范
 
-> 本文件是 [`../AGENTS.md`](../AGENTS.md) 的细则页：技术栈与依赖、插件骨架、命名、类型、注释、日志、错误处理、并发、回复与权限，以及指令注册、配置读取与测试的写法。
+> 本文件是 [`../AGENTS.md`](../AGENTS.md) 的细则页：技术栈与依赖、插件骨架、命名、类型、注释、日志、错误处理、并发、回复与权限，以及指令注册与配置读取的写法。
 > 不在自动注入范围内，需要时用 `read` 打开。
 
 ---
@@ -10,7 +10,7 @@
 - **Python 3.11+**（本仓库 `.python-version`、`pyproject.toml` 的 `requires-python` 与 CI 均为 3.11。模板正文要求 3.12，那是 AstrBot ≥ v4.14.7 的运行环境口径；本项目已在 3.11 上跑通全部测试，升级解释器是独立任务，不要顺带改）
 - **AstrBot API**：`astrbot.api.star`（`Context`、`Star`）、`astrbot.api.event`（`filter`、`AstrMessageEvent`）、`astrbot.api`（`AstrBotConfig`、`logger`）、`astrbot.api.web`（`json_response`、`error_response` 等）、`astrbot.core.utils.astrbot_path.get_astrbot_plugin_data_path`
 - **依赖管理**：声明**三处同步**——`requirements.txt`（插件运行时）、`requirements-standalone.txt`（独立服务）、`pyproject.toml`（开发/工具）；复杂依赖优先**惰性 import**（在方法内 import，未安装时插件仍能加载并给出提示）
-- **浏览器**：`playwright==1.64.1` 固定版本——Playwright 的版本与浏览器构建目录（`chromium-1248`）绑定，改动前先看 [`ENV-REPORT.md`](ENV-REPORT.md) 的实测数据
+- **浏览器**：`playwright==1.64.1` 固定版本——Playwright 的版本与浏览器构建目录（`chromium-1248`）绑定，改动前先看 [`ENV-REPORT.md`](../docs/ENV-REPORT.md) 的实测数据
 - **插件层可依赖 AstrBot 运行时自带的包**：`aiohttp`、`jinja2`、`pydantic`、`typing_extensions`。**不要**在 `requirements.txt` 里重复声明它们，也不要为了它们写降级分支
 - **禁止引入**：不引入与原功能无关的依赖；非必要不新增 `requirements.txt` 声明
 - **日志库**：唯一来源是 `from astrbot.api import logger`（AstrBot 官方插件文档要求「使用 `astrbot.api` 的 logger，而不是 `logging` 模块」）。**禁止** `import logging` / `logging.getLogger(...)` / `logging.basicConfig(...)`，也禁止 `loguru` 等第三方日志库、禁止把日志库写进 `requirements.txt`。理由与分层项目的写法见下文「日志」
@@ -75,6 +75,7 @@ class T2IServicePlugin(Star):
 ## 日志
 
 - **日志来源唯一**：`from astrbot.api import logger`。**禁止** `import logging` / `logging.getLogger(...)`（含「SDK 缺失时退回标准库」这类降级分支），**禁止** `loguru` 等第三方库——它按调用位置路由到 `astrbot.plugin.<插件名>`，自建 logger 会让插件详情页的独立日志等级与筛选失效。
+- **存量同样受检**：老代码、fork 带进来的代码没有豁免。`tools/sync-check.sh <项目路径>` 会扫全仓 `.py`（跳过 `.git`、`__pycache__`、`venv`/`.venv`、`node_modules`、`site-packages`、`build`/`dist`），要求至少一处 `from astrbot.api import logger`，且全仓没有 `import logging` / `logging.getLogger(` / `loguru`；输出「代码」栏为 `❗日志存量` 即不合格，与版本落后无关。改到哪一段就迁哪一段，直到该栏变 ✅。
 - **要脱离 AstrBot 单测的层**：留一个可注入出口——`t2i_core/logger.py` 的 `get_logger()` / `set_logger()`，由 `main.py` 注入 AstrBot logger，未注入时写 stderr 兜底。`tests/test_logging_policy.py` 用一条 AST 测试守住「全仓无 `import logging` / `loguru`」。
 - 统一 `logger.info/warning/error`，**必须带 `[t2i]` 前缀**（后台安装任务用 `[t2i-install]`）；核心层的消息不带前缀，由 `main.py` 注入时统一补 `[t2i] `
 - 错误信息带 emoji 前缀（`❌`、`⚠️`）
@@ -165,6 +166,6 @@ concurrency = self.settings.render.concurrency
 - 全量：`python -m pytest tests -q`
 - 只跑插件层：`python -m pytest tests/test_plugin_*.py -q`
 - 语法自检：`python -m compileall -q main.py t2i_core t2i_plugin service tests`（CI 也跑这一步）
-- 插件层测试会 import AstrBot（`astrbot.api.*`），环境里没有 AstrBot 时整组失败——这不是代码问题；用 [`ENV-REPORT.md`](ENV-REPORT.md) 里的容器基线跑。
+- 插件层测试会 import AstrBot（`astrbot.api.*`），环境里没有 AstrBot 时整组失败——这不是代码问题；用 [`ENV-REPORT.md`](../docs/ENV-REPORT.md) 里的容器基线跑。
 - 涉及真实渲染（浏览器、镜像源、下载）的改动，至少手工跑一次 `tools/envlab/render_baseline.py` 或容器内的集成脚本，并把关键数字写进提交说明。
 - 本项目**没有 ruff 配置**，不要引入格式化提交；保持与周边代码的既有风格一致即可。

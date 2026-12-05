@@ -22,7 +22,8 @@
 | `tests/` | ✅ | pytest 套件（核心层 + 插件层），CI 主线 |
 | `.astrbot-plugin/i18n/` | 可选 | 元数据与页面 i18n（`zh-CN.json` / `en-US.json`），已存在 |
 | `views/` | 可选 | 插件内嵌页面（AstrBot 自动发现 `views/<名字>/index.html`）；当前只有 `fonts/`（「文转图服务面板」：概览 / T2i 模板 / 对接项目三栏切换） |
-| `docs/` | 可选 | 接口文档（`APIS.md`）、环境基线（`ENV-REPORT.md`）、上游原文（`standalone/`），以及本模板的细则页（`structure.md` / `code.md` / …） |
+| `docs/` | 可选 | 插件自己的文档：接口文档（`APIS.md`）、环境基线（`ENV-REPORT.md`）、上游原文（`standalone/`）、文档配图（`assets/`）。**模板细则页不在 `docs/`，在 `agent-docs/`** |
+| `agent-docs/` | ✅ | **模板细则页**（随模板复制而来，不是项目文档）：`structure` / `code` / `config` / `metadata` / `views` / `changelog` / `changelog-format` / `commit` / `readme` / `notes` / `checklist` / `llm` / `llm-tools`；项目自己的额外文档另放 `docs/` |
 | `tools/envlab/` | 可选 | 环境基线与抓图脚本，非运行时依赖 |
 | `pyproject.toml` | 可选 | 开发/独立服务依赖与 pytest 配置 |
 | `requirements-standalone.txt` | 可选 | 独立服务额外依赖 |
@@ -66,7 +67,8 @@ astrbot_plugin_t2i_service/
 │   ├── APIS.md             # 对外 HTTP 契约（唯一一份）
 │   ├── ENV-REPORT.md       # 环境基线实测
 │   ├── standalone/         # 上游 README / MONITORING 原文
-│   └── *.md                # 本模板细则页
+│   └── assets/             # 文档配图
+├── agent-docs/             # 模板细则页（结构 / 代码 / 配置 / 视图 / 提交 / …）
 └── tools/envlab/           # 环境基线脚本与抓图
 ```
 
@@ -124,5 +126,5 @@ service/main.py ─────────────────────�
 | 插件（默认） | `main.py` | `t2i_plugin/server.py`（aiohttp） | 插件自己管理，装在插件数据目录 |
 | 独立服务 | `service/main.py` | `t2i_core/api.py`（FastAPI） | 镜像内 Playwright 自带 |
 
-- 对外接口（`POST /text2img/generate`、`GET /text2img/data/{id}`、`GET /healthz`）以 [`APIS.md`](APIS.md) 为准；AstrBot 客户端会自行把 endpoint 补成 `.../text2img` 再拼 `/generate`，**不要**在插件层私自改路径或请求/响应结构。
+- 对外接口（`POST /text2img/generate`、`GET /text2img/data/{id}`、`GET /healthz`）以 [`APIS.md`](../docs/APIS.md) 为准；AstrBot 客户端会自行把 endpoint 补成 `.../text2img` 再拼 `/generate`，**不要**在插件层私自改路径或请求/响应结构。
 - 插件层新增能力时，先问一句「独立服务模式会不会因此坏掉」；会坏就下沉到 `t2i_core` 或做成可选。
