@@ -12,6 +12,7 @@ Renders HTML / Jinja2 templates into images inside the AstrBot process and serve
 - **No extra container**: rendering runs inside the AstrBot process — no Docker, no port mapping, no image to maintain.
 - **Browser in one step**: turn on **Download Chromium** in the config and save to install it in the background (~200 MB, npmmirror by default); an existing system Chromium can be pointed at instead.
 - **Missing libraries installed for you**: when the browser is installed but cannot launch (missing `libnspr4` and friends), the plugin installs them; if the environment does not allow it, you get the exact command to run.
+- **Recovers after a rebuild**: once installed, if a container rebuild or image upgrade drops the rendering dependencies, the plugin repairs them on startup instead of falling back to the default template.
 - **Fonts bundled with the plugin**: no system-wide font installation — download the preset families, paste a link, or upload your own file from the plugin page.
 - **Templates in one click**: the **T2I templates** tab shows a real render, the source and the size of every template; hit **Apply** and AstrBot's text-to-image template switches to it.
 - **No endpoint to copy by hand**: optionally the plugin writes its own address into AstrBot's text-to-image config for you.
