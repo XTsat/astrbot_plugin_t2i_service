@@ -31,7 +31,7 @@
       "pip_index_url": {
         "description": "补装 playwright 的 pip 源",
         "type": "string",
-        "hint": "容器重建/升级镜像后 pip 包会丢失，插件启动时按这里自动补装 playwright。默认清华镜像；留空则用 pip 默认源。",
+        "hint": "完成首次安装后，容器重建/升级镜像丢失 pip 包时，插件启动会按这里自动补装 playwright。默认清华镜像；留空则用 pip 默认源。",
         "default": "https://pypi.tuna.tsinghua.edu.cn/simple"
       },
       "executable_path": {

@@ -125,6 +125,9 @@ INSTALL_PROGRESS_INTERVAL = 20  # 安装进度提示间隔（秒）
 INSTALL_PROGRESS_MAX = 8  # 安装进度提示条数上限
 INSTALL_POLL_SECONDS = 3
 CLEANUP_TICK_SECONDS = 60
+# 用户完成过一次手动安装（/t2i_install 或配置页下载开关）后写下这个标记；
+# 只有标记存在时，启动才会自动修复缺失的 playwright / 浏览器 / 系统库。
+SELF_HEAL_MARKER_NAME = "self_heal_armed"
 
 
 class T2IServicePlugin(Star):
@@ -303,19 +306,62 @@ class T2IServicePlugin(Star):
         task.add_done_callback(self._background_tasks.discard)
         return task
 
-    def _schedule_self_heal(self) -> None:
-        """启动自检：缺 playwright 包或 Chromium 系统库时在后台补齐。
+    def _self_heal_marker_path(self) -> Path:
+        return self.data_dir / SELF_HEAL_MARKER_NAME
 
-        AstrBot 的 pip 包在容器层，容器重建/升级镜像后会随镜像层丢失，而插件
-        目录与浏览器在挂载卷里还在。缺包时整条本地渲染链路不可用、请求会静默
-        回落成 AstrBot 的默认渲染，所以这里在启动时主动补包，补完再补系统库。
+    def _is_self_heal_armed(self) -> bool:
+        """用户是否已经完成过一次安装；只有装过才允许启动自愈。"""
+        try:
+            if self._self_heal_marker_path().exists():
+                return True
+        except OSError:  # pragma: no cover - 防御
+            pass
+        # 浏览器已经在位说明之前装过一次（老版本升级上来也走这条）
+        return self.browser_manager.is_installed()
+
+    def _arm_self_heal(self) -> None:
+        """记录「已装过一次」，此后启动才自动修复依赖。"""
+        path = self._self_heal_marker_path()
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(time.strftime("%Y-%m-%d %H:%M:%S"), encoding="utf-8")
+        except OSError as exc:  # pragma: no cover - 防御
+            logger.warning(f"[t2i] 写入自动修复标记失败：{exc}")
+
+    def _schedule_self_heal(self) -> None:
+        """启动自检：用户装过一次之后，缺依赖才在后台自动补齐。
+
+        首次安装不自动下载任何东西：Chromium 必须由用户用 ``/t2i_install`` 或
+        配置页的「下载 Chromium 浏览器」开关主动装一次；装成功后写标记，此后
+        每次启动才会自动修复（容器重建丢失 pip 包 / 系统库 / 浏览器目录）。
         """
+        if not self._is_self_heal_armed():
+            logger.warning(
+                "[t2i] 尚未完成首次安装：请发送 /t2i_install，"
+                "或在插件配置里打开「下载 Chromium 浏览器」并保存；"
+                "完成一次后，启动时会自动修复缺失的依赖"
+            )
+            return
+        self._arm_self_heal()  # 老版本升级上来：浏览器已在位，补写标记
+        self._continue_self_heal()
+
+    def _continue_self_heal(self) -> None:
+        """已授权自愈后的启动修复链：pip 包 → 浏览器目录 → 系统库。"""
         if not playwright_pip_available():
             logger.warning(
                 f"[t2i] 本地渲染不可用：未安装 {playwright_pip_spec()}"
                 "（容器重建/升级镜像后 pip 包会丢失），正在后台自动补装…"
             )
             self._spawn(self._self_heal_playwright())
+            return
+        manager = self.browser_manager
+        if not manager.is_installed():
+            if manager.install_state.running:
+                return
+            logger.warning(
+                "[t2i] 浏览器目录缺失（之前装过），正在后台重新安装 Chromium…"
+            )
+            manager.start_install(install_deps=self.settings.browser.auto_install_deps)
             return
         self._schedule_deps_install()
 
@@ -330,7 +376,7 @@ class T2IServicePlugin(Star):
             )
             return
         logger.info("[t2i] playwright 自愈完成，本地渲染已恢复")
-        self._schedule_deps_install()
+        self._continue_self_heal()
 
     def _schedule_deps_install(self) -> None:
         """启动时若浏览器缺系统库且允许自动补装，就在后台补一次。
@@ -398,6 +444,8 @@ class T2IServicePlugin(Star):
 
     async def _sync_download_switch_state(self) -> None:
         installed = self.browser_manager.is_installed()
+        if installed:
+            self._arm_self_heal()
         await self._update_plugin_config({"browser": {"chromium_ready": installed}})
         if not self.settings.browser.download_chromium:
             return
@@ -407,10 +455,14 @@ class T2IServicePlugin(Star):
             return
         if not playwright_pip_available():
             logger.warning(
-                "[t2i] 下载开关已打开，但缺少 Python 包 playwright，无法下载浏览器"
+                "[t2i] 下载开关已打开，但缺少 Python 包 playwright，正在安装…"
             )
-            await self._update_plugin_config({"browser": {"download_chromium": False}})
-            return
+            ok, message = await self.browser_manager.install_playwright_pip()
+            if not ok or not refresh_playwright_import():
+                logger.warning(f"[t2i] playwright 安装失败：{message}")
+                await self._update_plugin_config({"browser": {"download_chromium": False}})
+                return
+            logger.info("[t2i] playwright 已安装，继续下载 Chromium")
         if self.browser_manager.install_state.running:
             logger.info("[t2i] 已有安装任务在进行，忽略配置页的下载请求")
             return
@@ -448,6 +500,7 @@ class T2IServicePlugin(Star):
             }
         )
         if done:
+            self._arm_self_heal()
             logger.info(
                 f"[t2i] 配置页触发的 Chromium 下载完成：{self.browser_manager.find_chromium()}"
             )
@@ -937,6 +990,10 @@ class T2IServicePlugin(Star):
                 "last_error": self.server.last_error,
             },
             "browser": self.browser_manager.status(),
+            "self_heal": {
+                "armed": self._is_self_heal_armed(),
+                "marker": str(self._self_heal_marker_path()),
+            },
             "renderer": {
                 "connected": self.renderer.is_browser_connected(),
                 "concurrency": self.settings.render.concurrency,
@@ -1022,6 +1079,7 @@ class T2IServicePlugin(Star):
         endpoint = payload["endpoint"]
         output = payload["output"]
         fonts = payload["fonts"]
+        self_heal = payload["self_heal"]
 
         if browser["installed"]:
             chromium = f"已安装（{Path(browser['chromium_path']).name}）"
@@ -1039,6 +1097,7 @@ class T2IServicePlugin(Star):
             f"（{server['endpoint']}）",
             f"累计请求：{server['requests']} 次；透传备用端点 {server['fallback_used']} 次",
             f"Python playwright：{'已安装' if browser['pip_playwright'] else '未安装'}",
+            f"自动修复：{'已启用' if self_heal['armed'] else '未启用（首次请手动安装）'}",
             f"Chromium：{chromium}",
             f"系统依赖：{deps}",
             f"浏览器进程：{browser['processes']} 个，占用 {browser['process_memory_mb']} MB",
@@ -1067,7 +1126,10 @@ class T2IServicePlugin(Star):
         if server["last_error"]:
             lines.append(f"最近错误：{server['last_error']}")
         if not browser["pip_playwright"]:
-            lines.append("提示：插件启动时会自动补装 playwright；若持续失败请重装插件")
+            if self_heal["armed"]:
+                lines.append("提示：启动时会自动补装 playwright；若持续失败请重装插件")
+            else:
+                lines.append("提示：首次使用请发送 /t2i_install 或重装插件安装 playwright")
         elif not browser["installed"]:
             lines.append(
                 "提示：发送 /t2i_install 安装 Chromium，"
@@ -1164,27 +1226,31 @@ class T2IServicePlugin(Star):
     async def cmd_install(self, event: AstrMessageEvent):
         """安装 Chromium；浏览器已就绪但缺系统库时改为补装系统依赖。"""
         if not playwright_pip_available():
-            yield event.plain_result(
-                "未检测到 Python 包 playwright。请先在 AstrBot 中重装本插件"
-                "（会自动安装 requirements.txt），或在 AstrBot 环境执行 "
-                "`pip install playwright`。"
-            )
-            return
+            yield event.plain_result("未检测到 Python 包 playwright，正在安装…")
+            ok, message = await self.browser_manager.install_playwright_pip()
+            if not ok or not refresh_playwright_import():
+                yield event.plain_result(
+                    f"❌ playwright 安装失败：{message}\n"
+                    "请重装本插件（会自动安装 requirements.txt），"
+                    "或在 AstrBot 环境执行 `pip install playwright`。"
+                )
+                return
+            yield event.plain_result("playwright 已安装，继续安装 Chromium…")
         manager = self.browser_manager
         if manager.install_state.running or manager.deps_state.running:
             running_state = "deps_state" if manager.deps_state.running else "install_state"
             yield event.plain_result(self._install_progress_text(running_state))
             async for progress in self._follow_install(event, running_state):
                 yield progress
-            yield event.plain_result(
-                self._install_result_text(
-                    getattr(manager, running_state), running_state
-                )
-            )
+            state = getattr(manager, running_state)
+            if state.status == DONE:
+                self._arm_self_heal()
+            yield event.plain_result(self._install_result_text(state, running_state))
             return
 
         plan = self._install_plan()
         if plan == "none":
+            self._arm_self_heal()
             yield event.plain_result(
                 f"Chromium 已安装且系统依赖齐全：{manager.find_chromium()}\n"
                 "如需强制重装，请删除插件数据目录下的 browsers 文件夹后重试。"
@@ -1219,6 +1285,8 @@ class T2IServicePlugin(Star):
             yield progress
 
         state = getattr(manager, state_name)
+        if state.status == DONE:
+            self._arm_self_heal()
         if state.status == DONE and state_name == "install_state":
             await self._apply_endpoint_config()
         yield event.plain_result(self._install_result_text(state, state_name))

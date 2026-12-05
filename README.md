@@ -90,7 +90,7 @@
 | --- | --- | --- | --- |
 | 浏览器安装目录（`browsers_path`） | 文本 | 空 | 留空用插件数据目录，重装不丢 |
 | Playwright 浏览器下载源（`download_host`） | 文本 | `https://cdn.npmmirror.com/binaries/playwright` | 默认 npmmirror；留空用官方 CDN |
-| 补装 playwright 的 pip 源（`pip_index_url`） | 文本 | `https://pypi.tuna.tsinghua.edu.cn/simple` | 容器重建/升级镜像后自动补装依赖；留空用 pip 默认源 |
+| 补装 playwright 的 pip 源（`pip_index_url`） | 文本 | `https://pypi.tuna.tsinghua.edu.cn/simple` | 完成首次安装后，容器重建丢失依赖时自动补装用；留空用 pip 默认源 |
 | 自定义 Chromium 可执行文件路径（`executable_path`） | 文本 | 空 | 复用已有 Chromium 时填写，填了不再下载 |
 | 检测到 Chromium 缺少系统运行库时自动补装（`auto_install_deps`） | 开关 | 开 | 缺库自动补装（需 root 与 `apt-get`/`dnf`） |
 | 插件启动时清理残留 Chromium（`cleanup_orphans`） | 开关 | 开 | 回收上次被强杀后残留的浏览器进程 |
