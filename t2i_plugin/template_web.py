@@ -20,13 +20,13 @@
 from __future__ import annotations
 
 import asyncio
-import base64
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 
 from astrbot.api import logger
 
 from t2i_plugin.templates import TemplateGallery
+from t2i_plugin.web_media import read_b64
 
 try:
     from astrbot.api.web import error_response, json_response, request
@@ -200,7 +200,7 @@ class TemplateWebApi:
         if not refresh:
             cached = await asyncio.to_thread(self.gallery.cached_preview, name)
             if cached is not None:
-                data = await asyncio.to_thread(_read_b64, cached)
+                data = await asyncio.to_thread(read_b64, cached)
                 if data:
                     return self._ok({"name": name, "image": _data_url(data), "cached": True})
         ok, detail = await self.preview(name)
@@ -212,7 +212,7 @@ class TemplateWebApi:
             )
         except OSError as exc:
             return self._fail(f"预览图写入失败：{exc}", status_code=500)
-        data = await asyncio.to_thread(_read_b64, stored)
+        data = await asyncio.to_thread(read_b64, stored)
         if not data:
             return self._fail("预览图读取失败", status_code=500)
         return self._ok({"name": name, "image": _data_url(data), "cached": False})
@@ -234,7 +234,7 @@ class TemplateWebApi:
         ok, detail = await self.preview_draft(content)
         if not ok:
             return self._fail(detail, status_code=500)
-        data = await asyncio.to_thread(_read_b64, Path(detail))
+        data = await asyncio.to_thread(read_b64, Path(detail))
         if not data:
             return self._fail("预览图读取失败", status_code=500)
         return self._ok({"image": _data_url(data), "cached": False})
@@ -339,9 +339,3 @@ def _data_url(data: str) -> str:
     return f"data:image/jpeg;base64,{data}"
 
 
-def _read_b64(path: Path) -> str:
-    try:
-        return base64.b64encode(path.read_bytes()).decode("ascii")
-    except OSError as exc:
-        logger.warning(f"[t2i] 读取模板预览图失败：{exc}")
-        return ""

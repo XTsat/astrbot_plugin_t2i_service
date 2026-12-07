@@ -14,7 +14,6 @@
 from __future__ import annotations
 
 import asyncio
-import base64
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 
@@ -31,6 +30,7 @@ from t2i_plugin.config import (
     coerce_bool,
     coerce_render_type,
 )
+from t2i_plugin.web_media import read_b64, too_large_reason
 
 try:
     from astrbot.api.web import error_response, json_response, request
@@ -196,10 +196,10 @@ class RenderWebApi:
             return self._fail(f"渲染失败：{exc}", status_code=500)
         if not ok:
             return self._fail(f"渲染失败：{detail}", status_code=500)
-        refused = await asyncio.to_thread(_too_large, detail)
+        refused = await asyncio.to_thread(too_large_reason, detail, "样张")
         if refused:
             return self._fail(refused, status_code=500)
-        data = await asyncio.to_thread(_read_b64, detail)
+        data = await asyncio.to_thread(read_b64, detail)
         if not data:
             return self._fail("出图结果读取失败", status_code=500)
         width, height = await asyncio.to_thread(_image_size, detail)
@@ -217,36 +217,6 @@ class RenderWebApi:
         )
 
 
-# 样张要以 data URL 塞进页面，整张图会常驻前端内存；超过这个大小就别传了
-MAX_INLINE_IMAGE_BYTES = 8 * 1024 * 1024
-
-
-def _too_large(path: str) -> str:
-    """样张过大时返回可读原因，否则返回空串。
-
-    清晰度调到 3 倍并整页截图时，单张 PNG 能到十几 MB，base64 之后还要再涨 1/3；
-    直接读进内存既慢又容易把页面拖死。
-    """
-    try:
-        size = Path(path).stat().st_size
-    except OSError as exc:
-        logger.warning(f"[t2i] 读取样张大小失败：{exc}")
-        return ""
-    if size <= MAX_INLINE_IMAGE_BYTES:
-        return ""
-    limit_mb = MAX_INLINE_IMAGE_BYTES // (1024 * 1024)
-    return (
-        f"样张太大（{size / 1024 / 1024:.1f} MB，上限 {limit_mb} MB），"
-        "把清晰度或整页截图调低一些再试"
-    )
-
-
-def _read_b64(path: str) -> str:
-    try:
-        return base64.b64encode(Path(path).read_bytes()).decode("ascii")
-    except OSError as exc:
-        logger.warning(f"[t2i] 读取样张失败：{exc}")
-        return ""
 
 
 def _file_size(path: str) -> int:

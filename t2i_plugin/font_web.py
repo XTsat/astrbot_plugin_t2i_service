@@ -11,7 +11,6 @@
 from __future__ import annotations
 
 import asyncio
-import base64
 import uuid
 from pathlib import Path
 from typing import Awaitable, Callable
@@ -20,6 +19,7 @@ from astrbot.api import logger
 
 from t2i_plugin.config import clamp_device_scale_factor
 from t2i_plugin.fonts import FontManager
+from t2i_plugin.web_media import read_b64, too_large_reason
 
 try:
     from astrbot.api.web import (
@@ -247,10 +247,10 @@ class FontWebApi:
             return self._fail(f"渲染失败：{exc}", status_code=500)
         if not ok:
             return self._fail(f"渲染失败：{detail}", status_code=500)
-        refused = await asyncio.to_thread(_too_large, detail)
+        refused = await asyncio.to_thread(too_large_reason, detail, "预览图")
         if refused:
             return self._fail(refused, status_code=500)
-        data = await asyncio.to_thread(_read_b64, detail)
+        data = await asyncio.to_thread(read_b64, detail)
         if not data:
             return self._fail("渲染结果读取失败", status_code=500)
         return self._ok(
@@ -302,29 +302,3 @@ def _installed_family_names(manager: FontManager) -> list[str]:
     return names[:24]
 
 
-# 预览图要以 data URL 塞进页面，整张常驻前端内存；超过这个大小就不传了
-MAX_INLINE_IMAGE_BYTES = 8 * 1024 * 1024
-
-
-def _too_large(path: str) -> str:
-    """预览图过大时返回可读原因，否则空串。"""
-    try:
-        size = Path(path).stat().st_size
-    except OSError as exc:
-        logger.warning(f"[t2i] 读取预览图大小失败：{exc}")
-        return ""
-    if size <= MAX_INLINE_IMAGE_BYTES:
-        return ""
-    limit_mb = MAX_INLINE_IMAGE_BYTES // (1024 * 1024)
-    return (
-        f"预览图太大（{size / 1024 / 1024:.1f} MB，上限 {limit_mb} MB），"
-        "把清晰度调低一些再试"
-    )
-
-
-def _read_b64(path: str) -> str:
-    try:
-        return base64.b64encode(Path(path).read_bytes()).decode("ascii")
-    except OSError as exc:
-        logger.warning(f"[t2i] 读取预览图失败：{exc}")
-        return ""
