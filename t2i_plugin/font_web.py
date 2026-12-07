@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
-import time
+import uuid
 from pathlib import Path
 from typing import Awaitable, Callable
 
@@ -109,37 +109,43 @@ class FontWebApi:
 
     # ------------------------------------------------------------ 接口实现
 
+    def _snapshot(self) -> dict[str, object]:
+        """同步收集页面要的全量状态。
+
+        catalog() / status() / list_installed() 三个方法都会把整棵字体目录 rglob
+        一遍并逐个读字体名，目录大了是几百毫秒级的磁盘活儿；必须放进线程，否则
+        一次面板刷新就把 AstrBot 的事件循环占住，聊天收发一起卡。
+        """
+        return {
+            "status": self.manager.status(),
+            "catalog": self.manager.catalog(),
+            "installed": self.manager.list_installed(),
+        }
+
     async def page_list(self) -> object:
         try:
-            catalog = self.manager.catalog()
-            status = self.manager.status()
+            snapshot = await asyncio.to_thread(self._snapshot)
         except Exception as exc:  # noqa: BLE001 - 页面不该因为磁盘异常白屏
             logger.warning(f"[t2i] 读取字体清单失败：{exc}")
             return self._fail(f"读取字体清单失败：{exc}", status_code=500)
         return self._ok(
             {
                 "enabled": self.enabled,
-                "status": status,
-                "catalog": catalog,
-                "installed": self.manager.list_installed(),
+                "status": snapshot["status"],
+                "catalog": snapshot["catalog"],
+                "installed": snapshot["installed"],
                 "page_api": True,
             }
         )
 
     async def page_job(self) -> object:
+        """只回任务进度。
+
+        前端只读 ``job`` 字段，任务结束后会自己再拉一次 ``fonts/list`` 刷新清单；
+        原先这里每次轮询都顺带全量重扫目录，1.2 秒一次，白烧 CPU 还卡事件循环。
+        """
         job = self.manager.job
-        return self._ok(
-            {
-                "job": job.as_dict() if job else None,
-                "installed": self.manager.list_installed(),
-                "catalog": {
-                    "families": [
-                        {"key": item["key"], "installed": item["installed"]}
-                        for item in self.manager.catalog()["families"]
-                    ]
-                },
-            }
-        )
+        return self._ok({"job": job.as_dict() if job else None})
 
     async def page_download(self) -> object:
         payload = await request.json(default={})
@@ -175,9 +181,10 @@ class FontWebApi:
             return self._fail("没有收到文件（字段名必须是 file）")
         temp_dir = self.manager.fonts_dir / UPLOAD_TMP_DIR
         temp_dir.mkdir(parents=True, exist_ok=True)
-        temp = temp_dir / f"upload-{int(time.time() * 1000)}.part"
+        # 毫秒时间戳会撞名：两个并发上传写同一个 .part，后一个把前一个截断
+        temp = temp_dir / f"upload-{uuid.uuid4().hex}.part"
         try:
-            await upload.save(temp)
+            await upload.save(temp, max_bytes=self.manager.upload_limit_bytes)
             data = await asyncio.to_thread(temp.read_bytes)
         except OSError as exc:
             return self._fail(f"读取上传文件失败：{exc}", status_code=500)
@@ -240,6 +247,9 @@ class FontWebApi:
             return self._fail(f"渲染失败：{exc}", status_code=500)
         if not ok:
             return self._fail(f"渲染失败：{detail}", status_code=500)
+        refused = await asyncio.to_thread(_too_large, detail)
+        if refused:
+            return self._fail(refused, status_code=500)
         data = await asyncio.to_thread(_read_b64, detail)
         if not data:
             return self._fail("渲染结果读取失败", status_code=500)
@@ -290,6 +300,26 @@ def _installed_family_names(manager: FontManager) -> list[str]:
             if text and text not in names:
                 names.append(text)
     return names[:24]
+
+
+# 预览图要以 data URL 塞进页面，整张常驻前端内存；超过这个大小就不传了
+MAX_INLINE_IMAGE_BYTES = 8 * 1024 * 1024
+
+
+def _too_large(path: str) -> str:
+    """预览图过大时返回可读原因，否则空串。"""
+    try:
+        size = Path(path).stat().st_size
+    except OSError as exc:
+        logger.warning(f"[t2i] 读取预览图大小失败：{exc}")
+        return ""
+    if size <= MAX_INLINE_IMAGE_BYTES:
+        return ""
+    limit_mb = MAX_INLINE_IMAGE_BYTES // (1024 * 1024)
+    return (
+        f"预览图太大（{size / 1024 / 1024:.1f} MB，上限 {limit_mb} MB），"
+        "把清晰度调低一些再试"
+    )
 
 
 def _read_b64(path: str) -> str:

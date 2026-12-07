@@ -157,11 +157,12 @@
 | 以 `--no-sandbox` 启动 Chromium（`no_sandbox`） | 开关 | 开 | root 部署必须开；非 root 且要沙箱时可关 |
 
 <details>
-<summary>其余渲染选项（9 项）</summary>
+<summary>其余渲染选项（10 项）</summary>
 
 | 配置项 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
 | 空闲多久后关闭 Chromium（`idle_timeout_seconds`） | 数字 | `300` | 空闲关闭以释放内存；`0` 表示不关 |
+| 单次渲染超时（`timeout_seconds`） | 数字 | `60` | 超过这个时间还没截完图就判定失败并重启浏览器；不设超时时，一个卡住的页面会让之后所有出图一直排队，只能重启 AstrBot |
 | 插件启动时预热浏览器（`prelaunch`） | 开关 | 关 | 首条请求不等冷启动，代价是常驻进程 |
 | 默认输出格式（`default_type`） | 下拉 | `jpeg` | `jpeg` 体积小、`png` 无损；AstrBot 每次出图都固定发 `jpeg`，要让这里选的格式生效需打开下一项 |
 | 强制按配置格式出图（`force_type`） | 开关 | 关 | 打开后以配置里的格式为准，请求只决定质量；否则 AstrBot 的 `jpeg` 会顶掉配置 |
@@ -179,6 +180,8 @@
 | --- | --- | --- | --- |
 | 渲染图片保留时长（`image_lifetime_hours`） | 数字 | `24` | 过期图片自动删除的时长 |
 | 清理间隔（`cleanup_interval_minutes`） | 数字 | `60` | 仅作展示参考，清理按分钟级检查 |
+| 最多保留文件数（`max_files`） | 数字 | `2000` | 超过后按最旧优先提前删除，避免高频出图在过期前把磁盘写满；`0` 表示不限 |
+| 最大占用（`max_total_mb`） | 数字 | `512` | 输出目录总大小上限（MB），超过后按最旧优先删除；`0` 表示不限 |
 
 ### 渲染字体（`fonts`）
 
@@ -242,7 +245,8 @@
 
 需要自己调用时（AstrBot 会自动调用，一般不操心）：
 
-- `POST /text2img/generate` —— 请求体带 `html`，或 `tmpl` + `tmpldata`，可选 `options`
+- `POST /text2img/generate` —— 请求体带 `html`，或 `tmpl` + `tmpldata`，可选 `options`；
+  单次 `html`/`tmpl` 上限 4 MB（超出回 413），渲染超过「单次渲染超时」回 504（可直接重试）
 - `GET /text2img/data/{image_id}` —— JSON 模式下取回图片
 - `GET /healthz` —— 健康检查
 

@@ -26,15 +26,35 @@ def get_image_lifetime() -> int:
         return 24 * 3600
 
 
+def _remove_file(file_path: str) -> bool:
+    """删一个文件；成功返回 True，失败记一条 error 并返回 False。"""
+    try:
+        os.remove(file_path)
+        return True
+    except OSError as exc:
+        logger.error(f"Failed to remove file {file_path}: {exc}")
+        return False
+
+
 def cleanup_expired_files(
-    data_dir: str = "data", lifetime_seconds: Optional[int] = None
+    data_dir: str = "data",
+    lifetime_seconds: Optional[int] = None,
+    max_files: Optional[int] = None,
+    max_total_bytes: Optional[int] = None,
 ) -> int:
     """
-    清理过期的文件
+    清理过期的文件，并可选地把目录总量压在上限以内。
+
+    只按 TTL 清理有个前提：写入速率低到 TTL 之内不会把磁盘写满。高频出图
+    （1 张/秒、约 200KB）一天能写十几 GB，在 24 小时 TTL 生效前就 ENOSPC，
+    而磁盘满只会在截图落盘时报错，表现为「出图全挂」。所以额外按「文件数」
+    与「总字节」两个上限，从最旧的文件开始删。
 
     Args:
         data_dir: 数据目录路径
         lifetime_seconds: 文件生命时间（秒），如果不提供则从环境变量读取
+        max_files: 文件数上限；None 表示不限
+        max_total_bytes: 总字节上限；None 表示不限
 
     Returns:
         int: 清理的文件数量
@@ -47,27 +67,53 @@ def cleanup_expired_files(
 
     current_time = time.time()
     cleanup_count = 0
+    expired_count = 0
 
     # 查找所有文件
     pattern = os.path.join(data_dir, "*")
-    files = glob.glob(pattern)
+    files = [path for path in glob.glob(pattern) if os.path.isfile(path)]
 
+    # 收集 (修改时间, 大小, 路径)，任何一项取不到就跳过：删不掉的文件不该让整轮清理失败
+    entries: list[tuple[float, int, str]] = []
     for file_path in files:
-        if os.path.isfile(file_path):
-            # 获取文件修改时间
-            file_mtime = os.path.getmtime(file_path)
+        try:
+            stat = os.stat(file_path)
+        except OSError as exc:
+            logger.warning(f"Failed to stat {file_path}: {exc}")
+            continue
+        if current_time - stat.st_mtime > lifetime_seconds:
+            if _remove_file(file_path):
+                cleanup_count += 1
+                expired_count += 1
+            continue
+        entries.append((stat.st_mtime, stat.st_size, file_path))
 
-            # 检查是否过期
-            if current_time - file_mtime > lifetime_seconds:
-                try:
-                    os.remove(file_path)
-                    cleanup_count += 1
-                    logger.info(f"Cleaned up expired file: {file_path}")
-                except OSError as e:
-                    logger.error(f"Failed to remove file {file_path}: {e}")
+    # 剩下的都还没过期：按容量上限从最旧的开始删，保证目录不会无限增长
+    if max_files is not None or max_total_bytes is not None:
+        entries.sort(key=lambda item: item[0])
+        total_bytes = sum(item[1] for item in entries)
+        kept = len(entries)
+        capped_count = 0
+        for _mtime, size, file_path in entries:
+            over_files = max_files is not None and kept > max_files
+            over_bytes = max_total_bytes is not None and total_bytes > max_total_bytes
+            if not (over_files or over_bytes):
+                break
+            if _remove_file(file_path):
+                cleanup_count += 1
+                capped_count += 1
+                kept -= 1
+                total_bytes -= size
+        if capped_count:
+            logger.warning(
+                f"输出目录超过容量上限，已按最旧优先清理 {capped_count} 个文件"
+                f"（限制 {max_files if max_files is not None else '不限'} 个 / "
+                f"{max_total_bytes if max_total_bytes is not None else '不限'} 字节）"
+            )
 
-    if cleanup_count > 0:
-        logger.info(f"Cleaned up {cleanup_count} expired files")
+    # 只按过期删才报「expired」：容量淘汰已经单独打过 warning，别混成一句话
+    if expired_count > 0:
+        logger.info(f"Cleaned up {expired_count} expired files")
 
     return cleanup_count
 

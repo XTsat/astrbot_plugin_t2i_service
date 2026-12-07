@@ -15,9 +15,11 @@
 from __future__ import annotations
 
 import asyncio
+import ipaddress
 import os
 import re
 import shutil
+import socket
 import subprocess
 import time
 import urllib.error
@@ -644,6 +646,62 @@ def filename_from_url(url: str) -> str:
     return sanitize_filename(parsed.path.rsplit("/", 1)[-1])
 
 
+# 只允许公网 http(s)：面板的「按链接下载」是让服务端替用户发 GET，
+# 不拦内网地址就等于给了一个 SSRF 入口（云元数据、内网管理端口都能打）。
+# 注：这里只拦字面量地址，DNS 解析到内网的域名仍可能穿透；要彻底堵住得在
+# 连接层校验解析结果，代价与收益不成比例，暂不做。
+_BLOCKED_HOSTNAMES = {
+    "localhost",
+    "localhost.localdomain",
+    "ip6-localhost",
+    "ip6-loopback",
+    "metadata",
+    "metadata.google.internal",
+}
+
+
+def _parse_ip_literal(name: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
+    """把主机名按 IP 字面量解析，认不出来返回 None。
+
+    除了标准写法，还要认系统解析器接受的两种简写：整数形式（2130706433、
+    0x7f000001）与老式省略点形式（127.1）——它们都指向环回，不拦就等于没拦。
+    """
+    try:
+        return ipaddress.ip_address(name)
+    except ValueError:
+        pass
+    try:
+        return ipaddress.ip_address(int(name, 0))
+    except ValueError:
+        pass
+    try:
+        return ipaddress.ip_address(socket.inet_aton(name))
+    except (OSError, ValueError):
+        return None
+
+
+def _is_blocked_host(host: str) -> bool:
+    """判断主机名是否是环回 / 私网 / 链路本地地址。"""
+    name = (host or "").strip().strip("[]").rstrip(".").lower()
+    if not name:
+        return True
+    if name in _BLOCKED_HOSTNAMES:
+        return True
+    address = _parse_ip_literal(name)
+    if address is None:
+        # 普通域名放行，交给下载时的网络错误兜底（DNS 解析到内网仍可能穿透，
+        # 见上面的说明）
+        return False
+    return (
+        address.is_private
+        or address.is_loopback
+        or address.is_link_local
+        or address.is_reserved
+        or address.is_multicast
+        or address.is_unspecified
+    )
+
+
 def validate_http_url(url: str) -> str:
     """校验自由输入的下载链接，返回去掉首尾空白的地址。"""
     cleaned = (url or "").strip()
@@ -654,6 +712,8 @@ def validate_http_url(url: str) -> str:
         raise ValueError("只支持 http / https 链接")
     if not parsed.netloc:
         raise ValueError("链接缺少主机名")
+    if _is_blocked_host(parsed.hostname or ""):
+        raise ValueError("该地址指向本机或内网，不允许下载")
     return cleaned
 
 

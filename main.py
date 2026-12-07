@@ -105,7 +105,7 @@ from t2i_plugin.fonts import (  # noqa: E402
     FontManager,
 )
 from t2i_plugin.render_web import RenderWebApi  # noqa: E402
-from t2i_plugin.server import T2IHttpServer  # noqa: E402
+from t2i_plugin.server import T2IHttpServer, normalize_render_url  # noqa: E402
 from t2i_plugin.template_web import TemplateWebApi  # noqa: E402
 from t2i_plugin.templates import (  # noqa: E402
     FONT_PRESET_BY_TEMPLATE,
@@ -176,6 +176,7 @@ class T2IServicePlugin(Star):
             no_sandbox=self.settings.render.no_sandbox,
             concurrency=self.settings.render.concurrency,
             executable_path=self.settings.browser.executable_path or None,
+            render_timeout_seconds=self.settings.render.timeout_seconds,
         )
 
         self.server = T2IHttpServer(
@@ -186,6 +187,8 @@ class T2IServicePlugin(Star):
         )
 
         self._closing = False
+        # 配置回写串行化：多处状态回写可能并发触发（见 _update_plugin_config）
+        self._config_write_lock = asyncio.Lock()
         self._background_tasks: set[asyncio.Task] = set()
         self._cleanup_task: asyncio.Task | None = None
         self.loaded_at = time.time()
@@ -266,6 +269,7 @@ class T2IServicePlugin(Star):
             ok, message = await self.server.start()
             if not ok:
                 logger.error(f"[t2i] 内嵌渲染服务启动失败：{message}")
+                await self._warn_stale_endpoint(message)
             else:
                 await self._apply_endpoint_config()
                 if self.settings.render.prelaunch:
@@ -275,6 +279,7 @@ class T2IServicePlugin(Star):
 
         await self._migrate_legacy_fallback_endpoint()
         await self._sync_service_url_field()
+        self._warn_open_endpoint()
         self._spawn(self._handle_download_switch())
         self._cleanup_task = asyncio.create_task(self._periodic_maintenance())
 
@@ -283,6 +288,7 @@ class T2IServicePlugin(Star):
         self._closing = True
         if self._cleanup_task is not None:
             self._cleanup_task.cancel()
+            await asyncio.gather(self._cleanup_task, return_exceptions=True)
             self._cleanup_task = None
         self.browser_manager.cancel_install()
         self.fonts.cancel()
@@ -294,8 +300,13 @@ class T2IServicePlugin(Star):
             await self.renderer.terminate()
         except Exception as exc:  # pragma: no cover - 防御
             logger.warning(f"[t2i] 关闭 Chromium 失败：{exc}")
-        for task in list(self._background_tasks):
+        pending = list(self._background_tasks)
+        for task in pending:
             task.cancel()
+        # 只 cancel 不等，收尾逻辑会在下一个事件循环周期继续跑，可能撞上已关闭的
+        # 服务和已释放的 logger；等它们真正结束完再往下走
+        if pending:
+            await asyncio.gather(*pending, return_exceptions=True)
         self._background_tasks.clear()
         reset_core_logger()
         logger.info("[t2i] 插件已卸载")
@@ -520,6 +531,14 @@ class T2IServicePlugin(Star):
         raw = self._raw_config
         if not isinstance(raw, dict):
             return
+        # 启动自愈、下载开关、端点回写可能同时触发：没有锁时两次 save_config_async
+        # 会拿各自的快照互相覆盖，磁盘上可能少写一个字段
+        async with self._config_write_lock:
+            await self._write_config_changes(raw, changes)
+
+    async def _write_config_changes(
+        self, raw: dict, changes: dict[str, dict[str, object]]
+    ) -> None:
         dirty = False
         for section, values in changes.items():
             target = raw.setdefault(section, {})
@@ -538,7 +557,8 @@ class T2IServicePlugin(Star):
             if callable(saver_async):
                 await saver_async()
             elif callable(saver_sync):
-                saver_sync()
+                # 老版本 AstrBot 只有同步版本；它写整份配置，别放在事件循环里
+                await asyncio.to_thread(saver_sync)
             else:  # 非 AstrBot 运行环境（如测试里的裸 dict）
                 logger.debug("[t2i] 配置对象不支持回写，跳过")
                 return
@@ -557,6 +577,43 @@ class T2IServicePlugin(Star):
             logger.info("[t2i] 预热浏览器完成")
         else:
             logger.warning(f"[t2i] 预热浏览器失败：{detail}")
+
+    def _warn_open_endpoint(self) -> None:
+        """监听在非环回地址又没设 token 时，明说这等于把渲染器对外开放。
+
+        配置项的 hint 里写了这条，但改 host 的人往往不看 hint；启动日志是必经之路。
+        """
+        server_cfg = self.settings.server
+        if not server_cfg.enabled or server_cfg.auth_token:
+            return
+        if (server_cfg.host or "") in {"", "127.0.0.1", "localhost", "::1"}:
+            return
+        logger.warning(
+            f"[t2i] 内嵌服务监听 {server_cfg.host}:{server_cfg.port} 但没有设置鉴权 Token，"
+            "同网段任何人都能调用渲染接口；建议在插件配置的 server.auth_token 里填一个随机串"
+        )
+
+    async def _warn_stale_endpoint(self, reason: str) -> None:
+        """服务没起来时，提醒用户 AstrBot 的端点可能还指着本插件。
+
+        上一次运行成功时已经把 ``t2i_endpoint`` 写成了本插件地址；这次端口被占、
+        绑不上，AstrBot 仍会往一个死地址发请求，而插件这边只留下一条 error 日志，
+        用户看到的只是「文转图坏了」。这里把因果关系明确写出来。
+        """
+        try:
+            current = str(self._read_core_config("t2i_endpoint") or "")
+        except Exception as exc:  # pragma: no cover - 防御
+            logger.debug(f"[t2i] 读取 t2i_endpoint 失败：{exc}")
+            return
+        own = self.settings.resolve_service_url()
+        if not current or normalize_render_url(current) != normalize_render_url(own):
+            return
+        logger.warning(
+            "[t2i] AstrBot 的文转图端点仍指向本插件"
+            f"（{current}），但服务没能启动：{reason}。"
+            "在修好端口/权限之前，请在 WebUI 里把「文本转图像服务 API 地址」改回其他端点，"
+            "否则文转图会持续失败"
+        )
 
     async def _apply_endpoint_config(self) -> None:
         """按配置把 AstrBot 主程序的 t2i 端点指向本插件（可选）。"""
@@ -635,9 +692,14 @@ class T2IServicePlugin(Star):
             if self._closing:
                 break
             try:
-                lifetime = self.settings.storage.image_lifetime_hours * 3600
+                storage = self.settings.storage
+                lifetime = storage.image_lifetime_hours * 3600
                 await asyncio.to_thread(
-                    cleanup_expired_files, str(self.images_dir), lifetime
+                    cleanup_expired_files,
+                    str(self.images_dir),
+                    lifetime,
+                    storage.max_files or None,
+                    (storage.max_total_mb * 1024 * 1024) or None,
                 )
             except Exception as exc:  # pragma: no cover - 防御
                 logger.debug(f"[t2i] 清理过期图片失败：{exc}")
@@ -977,6 +1039,9 @@ class T2IServicePlugin(Star):
     # -------------------------------------------------------------- 状态信息
 
     def _status_payload(self) -> dict:
+        # status() 每次都要全目录 rglob 一遍，原先连调三次 = 9 次扫描；
+        # 这里取一次共享
+        font_stats = self.fonts.status()
         return {
             "plugin_name": PLUGIN_NAME,
             "plugin_version": _plugin_version(),
@@ -998,6 +1063,7 @@ class T2IServicePlugin(Star):
                 "connected": self.renderer.is_browser_connected(),
                 "concurrency": self.settings.render.concurrency,
                 "idle_timeout": self.settings.render.idle_timeout_seconds,
+                "timeout_seconds": self.settings.render.timeout_seconds,
                 "device_scale_factor": self.settings.render.device_scale_factor,
             },
             "endpoint": {
@@ -1019,10 +1085,10 @@ class T2IServicePlugin(Star):
             "fonts": {
                 "enabled": self.settings.fonts.enabled,
                 "dir": str(self.fonts.fonts_dir),
-                "families": self.fonts.status()["families"],
-                "files": self.fonts.status()["files"],
-                "total_text": self.fonts.status()["total_text"],
-                "env_active": self.fonts.env_active(),
+                "families": font_stats["families"],
+                "files": font_stats["files"],
+                "total_text": font_stats["total_text"],
+                "env_active": font_stats["env_active"],
             },
             "templates": {
                 # 模板名被 AstrBot 流水线缓存，这里只是用户当前选中的名字

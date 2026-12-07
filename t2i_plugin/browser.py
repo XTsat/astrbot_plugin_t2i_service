@@ -323,22 +323,39 @@ class BrowserManager:
     async def _run_command(
         self, args: list[str], env: dict, state: InstallState | None = None
     ) -> tuple[int, str]:
+        """跑一条安装命令并把输出逐行转进日志，返回 (退出码, 完整输出)。
+
+        ``asyncio.wait_for`` 超时只会取消等待方，子进程会继续在后台下载：不显式
+        kill 的话，用户再点一次安装就会出现两个进程写同一目录，半装目录还可能被
+        当成「已安装」。所以这里无论超时还是取消都要把子进程收掉。
+        """
         process = await asyncio.create_subprocess_exec(
             *args,
             env=env,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.STDOUT,
         )
-        assert process.stdout is not None
         output: list[str] = []
-        while True:
-            raw = await process.stdout.readline()
-            if not raw:
-                break
-            line = raw.decode("utf-8", "replace")
-            self._append_log(line, state)
-            output.append(line)
-        return await process.wait(), "".join(output)
+        try:
+            assert process.stdout is not None
+            while True:
+                raw = await process.stdout.readline()
+                if not raw:
+                    break
+                line = raw.decode("utf-8", "replace")
+                self._append_log(line, state)
+                output.append(line)
+            return await process.wait(), "".join(output)
+        finally:
+            if process.returncode is None:
+                try:
+                    process.kill()
+                except ProcessLookupError:  # pragma: no cover - 竞态：刚好自己退出
+                    pass
+                try:
+                    await asyncio.wait_for(process.wait(), timeout=5)
+                except (asyncio.TimeoutError, ProcessLookupError):  # pragma: no cover
+                    self._append_log("安装子进程未能及时退出，已放弃等待", state)
 
     async def install(self, install_deps: bool = False) -> tuple[bool, str]:
         """安装 Chromium（可选同时安装系统依赖）。返回 (成功?, 说明)。"""
@@ -353,10 +370,11 @@ class BrowserManager:
         self.install_state = InstallState(
             status=RUNNING, message="正在安装 Chromium…", started_at=time.time()
         )
-        env = self._install_env()
-        self.browsers_path.mkdir(parents=True, exist_ok=True)
-
         try:
+            env = self._install_env()
+            # 容器磁盘满/权限不对时这句就会抛 OSError：它必须落在 try 里，
+            # 否则状态永久停在 RUNNING，之后所有安装与自愈都会被「已有任务在进行中」拒绝
+            self.browsers_path.mkdir(parents=True, exist_ok=True)
             if install_deps and deps_install_available():
                 self.install_state.message = "正在安装 Chromium 系统依赖…"
                 code, _ = await asyncio.wait_for(
@@ -392,6 +410,14 @@ class BrowserManager:
             self.install_state.finished_at = time.time()
             self.install_state.message = f"无法启动安装进程：{exc}"
             return False, self.install_state.message
+        except Exception as exc:  # noqa: BLE001 - 任何异常都必须把状态收尾，见下
+            # 兜底：磁盘满、权限、子进程异常……只要漏一个，install_state 就永久
+            # 停在 RUNNING，只有重启 AstrBot 才能恢复。所以这里无条件收尾。
+            self.install_state.status = FAILED
+            self.install_state.finished_at = time.time()
+            self.install_state.message = f"安装失败：{exc}"
+            logger.warning(f"[t2i] {self.install_state.message}")
+            return False, self.install_state.message
 
         self.install_state.finished_at = time.time()
         if code == 0 and self.is_installed():
@@ -424,10 +450,31 @@ class BrowserManager:
 
     def start_install(self, install_deps: bool = False) -> bool:
         """后台启动安装任务；已在运行则返回 False。"""
-        if self.install_state.running:
+        if self._install_busy():
             return False
         self._install_task = asyncio.create_task(self.install(install_deps=install_deps))
+        self._install_task.add_done_callback(self._forget_install_task)
         return True
+
+    def _install_busy(self) -> bool:
+        """是否已经有安装任务在跑。
+
+        只看 ``install_state.running`` 不够：任务被取消、或异常路径没来得及改状态时，
+        状态位与真实任务会不一致，此时再起一个任务就会两个进程写同一目录。
+        """
+        if self.install_state.running:
+            return True
+        return self._install_task is not None and not self._install_task.done()
+
+    def _forget_install_task(self, task: asyncio.Task) -> None:
+        """任务结束后清掉引用，避免 cancel_install 取消一个早已结束的对象。"""
+        if self._install_task is task:
+            self._install_task = None
+        if task.cancelled():
+            return
+        exc = task.exception()
+        if exc is not None:  # pragma: no cover - install() 已自行兜底，理论到不了这里
+            logger.warning(f"[t2i] Chromium 安装任务异常退出：{exc}")
 
     async def wait_install(self) -> None:
         if self._install_task is not None:
@@ -512,6 +559,12 @@ class BrowserManager:
             self.pip_state.message = f"无法启动 pip 进程：{exc}"
             logger.warning(f"[t2i] {self.pip_state.message}")
             return False, self.pip_state.message
+        except Exception as exc:  # noqa: BLE001 - 状态位必须收尾，否则永久 RUNNING
+            self.pip_state.status = FAILED
+            self.pip_state.finished_at = time.time()
+            self.pip_state.message = f"playwright 安装失败：{exc}"
+            logger.warning(f"[t2i] {self.pip_state.message}")
+            return False, self.pip_state.message
 
         self.pip_state.finished_at = time.time()
         importlib.invalidate_caches()
@@ -583,6 +636,12 @@ class BrowserManager:
             self.deps_state.status = FAILED
             self.deps_state.finished_at = time.time()
             self.deps_state.message = f"无法启动安装进程：{exc}"
+            return False, self.deps_state.message
+        except Exception as exc:  # noqa: BLE001 - 状态位必须收尾，否则永久 RUNNING
+            self.deps_state.status = FAILED
+            self.deps_state.finished_at = time.time()
+            self.deps_state.message = f"系统依赖安装失败：{exc}"
+            logger.warning(f"[t2i] {self.deps_state.message}")
             return False, self.deps_state.message
 
         self.deps_state.finished_at = time.time()

@@ -34,6 +34,7 @@ from t2i_core.metrics import (
 )
 from t2i_core.render import (
     PlaywrightNotInstalledError,
+    RenderTimeoutError,
     ScreenshotOptions,
     Text2ImgRender,
     resolve_scale,
@@ -104,6 +105,9 @@ PORT_BIND_RETRY_SECONDS = 6.0
 PORT_BIND_RETRY_INTERVAL = 0.5
 # 模板预览图的 jpeg 质量：够看清排版细节，又不至于让面板里一次拉好几兆
 TEMPLATE_PREVIEW_QUALITY = 72
+# 单次渲染能接受的 HTML/模板字节数上限：超过它先回 413，别让一条超大请求
+# 把并发槽占满几十秒（aiohttp 的 16MB 只是「别把内存打爆」的兜底）
+MAX_RENDER_SOURCE_BYTES = 4 * 1024 * 1024
 
 
 def _server_registry() -> dict[str, "T2IHttpServer"]:
@@ -493,6 +497,12 @@ class T2IHttpServer:
             return self._error(400, "html or tmpl not found")
         if raw_options is not None and not isinstance(raw_options, dict):
             return self._error(400, "options must be an object")
+        # aiohttp 只兜住 16MB 的请求体，一条 16MB 的 HTML 渲染会把整个并发槽
+        # 占住好几十秒；报告类模板实测远小于 4MB，这里给一个明确的上限
+        source_text = tmpl if tmpl else html
+        if len(str(source_text).encode("utf-8")) > MAX_RENDER_SOURCE_BYTES:
+            limit_mb = MAX_RENDER_SOURCE_BYTES // (1024 * 1024)
+            return self._error(413, f"html/tmpl 超过 {limit_mb} MB 上限")
 
         try:
             # 带 tmpl 的是 AstrBot 主程序的出图契约（内置/自定义模板），其余（只给
@@ -525,6 +535,12 @@ class T2IHttpServer:
             except PlaywrightNotInstalledError as exc:
                 self.last_error = str(exc)
                 logger.warning(f"[t2i] {exc}")
+            except RenderTimeoutError as exc:
+                # 超时是「这次太慢」，不是「本地不可用」：不走备用端点，
+                # 直接用 504 告诉调用方可以重试，别把上游也一起拖慢
+                self.last_error = str(exc)
+                logger.warning(f"[t2i] {self.last_error}")
+                return self._error(504, self.last_error)
             except Exception as exc:
                 # 缺系统库时原始报错是一整段浏览器启动日志，翻译成可执行提示
                 self.last_error = f"本地渲染失败：{explain_launch_error(str(exc))}"
@@ -588,13 +604,15 @@ class T2IHttpServer:
                 device_scale_factor=use_factor,
             )
             _, abs_path = await self.renderer.from_html(html)
-            picture = await self.renderer.html2pic(abs_path, options)
+            picture = await self.renderer.html2pic(abs_path, options, probe=True)
             label, _ = resolve_scale(options)
             RENDER_REQUESTS.labels(
                 result="success", format=resolved_type, scale=label
             ).inc()
             return True, picture
         except PlaywrightNotInstalledError as exc:
+            return False, str(exc)
+        except RenderTimeoutError as exc:
             return False, str(exc)
         except Exception as exc:  # noqa: BLE001 - 需要把原因回给用户
             return False, f"渲染失败：{explain_launch_error(str(exc))}"
@@ -619,10 +637,13 @@ class T2IHttpServer:
                     viewport_width=width,
                     device_scale_factor=self.config.render.device_scale_factor,
                 ),
+                probe=True,
             )
             RENDER_REQUESTS.labels(result="success", format="jpeg", scale="normal").inc()
             return True, picture
         except PlaywrightNotInstalledError as exc:
+            return False, str(exc)
+        except RenderTimeoutError as exc:
             return False, str(exc)
         except Exception as exc:  # noqa: BLE001 - 需要把原因回给用户
             return False, f"渲染失败：{explain_launch_error(str(exc))}"

@@ -157,11 +157,12 @@ Decide right on the plugin config page when AstrBot renders a reply into an imag
 | Launch Chromium with `--no-sandbox` (`no_sandbox`) | switch | on | Required for root deployments; turn off only for non-root with a sandbox |
 
 <details>
-<summary>Other rendering options (9)</summary>
+<summary>Other rendering options (10)</summary>
 
 | Option | Type | Default | Description |
 | --- | --- | --- | --- |
 | Close Chromium after being idle (`idle_timeout_seconds`) | number | `300` | Closes it to free memory; `0` never closes it |
+| Single render timeout (`timeout_seconds`) | number | `60` | If a screenshot is not finished within this time it fails and the browser restarts; without a timeout one stuck page keeps every later render queued until AstrBot restarts |
 | Warm the browser up on startup (`prelaunch`) | switch | off | Skips the cold start on the first request, at the cost of a resident process |
 | Default output format (`default_type`) | dropdown | `jpeg` | `jpeg` is small, `png` is lossless; AstrBot always sends `jpeg`, so enable the next option for this to take effect |
 | Force the configured format (`force_type`) | switch | off | When on, the configured format wins and the request only decides quality; otherwise AstrBot's `jpeg` overrides it |
@@ -179,6 +180,8 @@ Decide right on the plugin config page when AstrBot renders a reply into an imag
 | --- | --- | --- | --- |
 | Image retention (`image_lifetime_hours`) | number | `24` | How long rendered images are kept before deletion |
 | Cleanup interval (`cleanup_interval_minutes`) | number | `60` | Informational only; cleanup runs on a minute-level check |
+| Max files kept (`max_files`) | number | `2000` | Beyond this the oldest files are removed early, so heavy usage cannot fill the disk before expiry; `0` disables the cap |
+| Max total size (`max_total_mb`) | number | `512` | Total size cap for the output folder in MB; oldest files are removed first; `0` disables the cap |
 
 ### Fonts (`fonts`)
 
@@ -242,7 +245,8 @@ The plugin exposes the same text-to-image endpoint as upstream, and AstrBot has 
 
 For your own integrations (AstrBot calls these itself, so you rarely touch them):
 
-- `POST /text2img/generate` — body with `html`, or `tmpl` + `tmpldata`, plus optional `options`
+- `POST /text2img/generate` — body with `html`, or `tmpl` + `tmpldata`, plus optional `options`;
+  a single `html`/`tmpl` is capped at 4 MB (413 beyond that), and a render past the timeout returns 504 (safe to retry)
 - `GET /text2img/data/{image_id}` — fetch images in JSON mode
 - `GET /healthz` — health check
 

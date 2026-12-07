@@ -21,6 +21,13 @@ DEFAULT_DOWNLOAD_HOST = "https://cdn.npmmirror.com/binaries/playwright"
 DEFAULT_PIP_INDEX_URL = "https://pypi.tuna.tsinghua.edu.cn/simple"
 DEFAULT_PORT = 8999
 
+# 单次渲染的兜底超时（秒）。只在渲染核心用：页面加载后跑一个自循环就能让截图
+# 永不返回，没有超时的话并发槽会被永久占死，插件「还活着但不出图」。
+DEFAULT_RENDER_TIMEOUT_SECONDS = 60
+# 正常渲染（整页截图 + 字体加载）远用不到 60s，但弱机器上首次冷启动会慢，
+# 下限给 5s 防止用户填 1 把正常出图掐掉。
+MIN_RENDER_TIMEOUT_SECONDS = 5
+
 # 输出清晰度：渲染时的设备像素比。1.0 是浏览器 CSS 像素一比一（旧默认，手机端
 # 放大后发糊），2.0 表示两倍像素；再高只会让图片体积与渲染耗时白涨。
 DEFAULT_DEVICE_SCALE_FACTOR = 2.0
@@ -189,6 +196,8 @@ class RenderConfig:
     concurrency: int = 2
     no_sandbox: bool = True
     idle_timeout_seconds: int = 300
+    # 单次渲染的兜底超时（秒）：页面卡住时不设超时会把并发槽永久占死
+    timeout_seconds: int = DEFAULT_RENDER_TIMEOUT_SECONDS
     prelaunch: bool = False
     default_type: str = DEFAULT_RENDER_TYPE
     default_quality: int = 40
@@ -268,6 +277,10 @@ class TemplatesConfig:
 class StorageConfig:
     image_lifetime_hours: int = 24
     cleanup_interval_minutes: int = 60
+    # 只按 TTL 清理时，高频出图可能在到期前把磁盘写满，所以再加两道容量上限：
+    # 0 表示不限（与 schema 的默认值保持一致）
+    max_files: int = 2000
+    max_total_mb: int = 512
 
 
 @dataclass
@@ -310,6 +323,12 @@ class T2IConfig:
             no_sandbox=_as_bool(render_raw.get("no_sandbox"), True),
             idle_timeout_seconds=max(
                 0, _as_int(render_raw.get("idle_timeout_seconds"), 300)
+            ),
+            timeout_seconds=max(
+                MIN_RENDER_TIMEOUT_SECONDS,
+                _as_int(
+                    render_raw.get("timeout_seconds"), DEFAULT_RENDER_TIMEOUT_SECONDS
+                ),
             ),
             prelaunch=_as_bool(render_raw.get("prelaunch"), False),
             default_type=coerce_render_type(render_raw.get("default_type")),
@@ -370,6 +389,8 @@ class T2IConfig:
             image_lifetime_hours=max(
                 1, _as_int(storage_raw.get("image_lifetime_hours"), 24)
             ),
+            max_files=max(0, _as_int(storage_raw.get("max_files"), 2000)),
+            max_total_mb=max(0, _as_int(storage_raw.get("max_total_mb"), 512)),
             cleanup_interval_minutes=max(
                 5, _as_int(storage_raw.get("cleanup_interval_minutes"), 60)
             ),

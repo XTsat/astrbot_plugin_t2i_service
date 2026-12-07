@@ -3,13 +3,15 @@ import os
 import secrets
 import time
 from collections import deque
+from contextlib import asynccontextmanager
+from pathlib import Path
 
 import fastapi
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, Response
 from jinja2.exceptions import SecurityError
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from .logger import get_logger as _get_logger
 from .metrics import (
@@ -31,11 +33,28 @@ from .util import cleanup_expired_files
 
 logger = _get_logger()
 
-app = fastapi.FastAPI()
+
+@asynccontextmanager
+async def _lifespan(_app: fastapi.FastAPI):
+    """启动/退出钩子。
+
+    FastAPI 的 ``@app.on_event`` 已废弃并会持续告警，改用 lifespan；具体逻辑仍留在
+    ``startup_event`` / ``shutdown_event`` 里，便于单独调用与测试。
+    """
+    await startup_event()
+    try:
+        yield
+    finally:
+        await shutdown_event()
+
+
+app = fastapi.FastAPI(lifespan=_lifespan)
+# allow_origins=["*"] 与 allow_credentials=True 同时打开是不安全组合（浏览器会拒绝，
+# 而一旦有人改成具体 origin 就等于把凭据借给任意站点）；这里只开来源、不带凭据。
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
-    allow_credentials=True,
+    allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -88,22 +107,44 @@ async def observe_http_requests(request: fastapi.Request, call_next):
             )
 
 
+# 单次渲染能接受的 HTML/模板字节数上限。uvicorn/FastAPI 默认不限制请求体，
+# 一条几十 MB 的 HTML 会把渲染槽占住很久；插件模式那边是同一个数值。
+MAX_RENDER_SOURCE_BYTES = 4 * 1024 * 1024
+
+
 class GenerateRequest(BaseModel):
-    html: str | None = None
-    tmpl: str | None = None
+    html: str | None = Field(default=None, max_length=MAX_RENDER_SOURCE_BYTES)
+    tmpl: str | None = Field(default=None, max_length=MAX_RENDER_SOURCE_BYTES)
     tmplname: str | None = None
     tmpldata: dict | None = None
     options: ScreenshotOptions | None = None
     json: bool = False
 
 
-# 启动时创建清理任务
-@app.on_event("startup")
+# 清理任务的引用：asyncio 只持弱引用，不保存的话任务可能被 GC 掉，
+# 磁盘清理会无声停止（直到磁盘写满才开始报错）
+_cleanup_task: asyncio.Task | None = None
+
+
 async def startup_event():
-    """应用启动时的事件处理"""
-    # 启动定期清理任务
-    asyncio.create_task(periodic_cleanup())
-    logger.info("Started periodic cleanup task")
+    """应用启动时创建后台清理任务。"""
+    global _cleanup_task
+    if _cleanup_task is None or _cleanup_task.done():
+        _cleanup_task = asyncio.create_task(periodic_cleanup())
+        logger.info("Started periodic cleanup task")
+
+
+async def shutdown_event():
+    """进程退出时收尾：停清理任务、关浏览器。"""
+    global _cleanup_task
+    if _cleanup_task is not None:
+        _cleanup_task.cancel()
+        await asyncio.gather(_cleanup_task, return_exceptions=True)
+        _cleanup_task = None
+    try:
+        await render.terminate()
+    except Exception:  # noqa: BLE001 - 退出路径不该再抛
+        logger.exception("Error while shutting down renderer")
 
 
 async def periodic_cleanup():
@@ -213,7 +254,28 @@ async def text2img(request: GenerateRequest):
             tmpl = request.tmpl
             source = "template"
         else:
-            tmpl = open(f"tmpl/{request.tmplname}.html", "r", encoding="utf-8").read()
+            # tmplname 来自请求体：只取文件名并确认落在 tmpl/ 里，
+            # 否则 "../../etc/passwd" 可以把任意文件渲染成图读走
+            name = os.path.basename(str(request.tmplname))
+            if not name or name != str(request.tmplname) or name.startswith("."):
+                return JSONResponse(
+                    status_code=400,
+                    content={"code": 1, "message": "invalid tmplname", "data": {}},
+                )
+            tmpl_path = (Path("tmpl") / f"{name}.html").resolve()
+            tmpl_root = Path("tmpl").resolve()
+            if not tmpl_path.is_relative_to(tmpl_root):
+                return JSONResponse(
+                    status_code=400,
+                    content={"code": 1, "message": "invalid tmplname", "data": {}},
+                )
+            try:
+                tmpl = await asyncio.to_thread(tmpl_path.read_text, encoding="utf-8")
+            except OSError as exc:
+                return JSONResponse(
+                    status_code=404,
+                    content={"code": 1, "message": f"template not found: {exc}", "data": {}},
+                )
             source = "template_name"
         RENDER_INPUT_BYTES.labels(source=source).observe(len(tmpl.encode("utf-8")))
         try:

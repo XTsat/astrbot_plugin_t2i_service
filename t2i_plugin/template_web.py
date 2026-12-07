@@ -162,22 +162,31 @@ class TemplateWebApi:
 
     # ------------------------------------------------------------ 接口实现
 
+    def _collect(self) -> dict[str, object]:
+        """同步收集模板清单：读文件、算哈希、跑正则、查系统字体都在这里。
+
+        会顺带触发 ``font_need``（要全量扫字体目录，还可能起 ``fc-list`` 子进程），
+        整段必须在线程里跑，否则面板打开一次模板栏就把事件循环堵住。
+        """
+        templates = self.gallery.list_templates()
+        if self.font_need is not None:
+            for item in templates:
+                item["fonts"] = self.font_need(str(item.get("name") or ""))
+        return {"templates": templates, "sample": self.gallery.sample_payload()}
+
     async def page_list(self) -> object:
         try:
-            templates = await asyncio.to_thread(self.gallery.list_templates)
-            if self.font_need is not None:
-                for item in templates:
-                    item["fonts"] = self.font_need(str(item.get("name") or ""))
+            collected = await asyncio.to_thread(self._collect)
             slot = await self.state()
         except Exception as exc:  # noqa: BLE001 - 页面不该因为磁盘异常白屏
             logger.warning(f"[t2i] 读取模板清单失败：{exc}")
             return self._fail(f"读取模板清单失败：{exc}", status_code=500)
-        sample = await asyncio.to_thread(self.gallery.sample_payload)
+        templates = collected["templates"]
         return self._ok(
             {
                 "templates": templates,
                 "slot": slot,
-                "sample": sample,
+                "sample": collected["sample"],
                 "page_api": True,
             }
         )

@@ -5,6 +5,7 @@ import importlib
 import os
 import re
 import time
+from pathlib import Path
 from typing import Literal
 
 from jinja2.sandbox import SandboxedEnvironment
@@ -51,6 +52,14 @@ except ModuleNotFoundError:  # pragma: no cover - 取决于运行环境
 
 class PlaywrightNotInstalledError(RuntimeError):
     """Python 包 playwright 或 Chromium 浏览器不可用。"""
+
+
+class RenderTimeoutError(RuntimeError):
+    """单次渲染超过兜底超时。
+
+    超时后的 page/context 处于未知状态，一律不可复用：调用方拿到这个异常时，
+    渲染器已经把浏览器整个重建过，下一次请求是干净的。
+    """
 
 
 def refresh_playwright_import() -> bool:
@@ -164,6 +173,19 @@ MAX_DEVICE_SCALE_FACTOR = 4.0
 # 会静默产出 0 字节文件而不是报错，所以按内容高度把像素比降下来
 MAX_CANVAS_PIXELS = 32000
 
+# 单次渲染的兜底超时（秒）。Playwright 只给 page.goto 设了动作超时，
+# page.evaluate / set_viewport_size / screenshot 都没有超时；页面里跑一个
+# requestAnimationFrame 自循环就能让协程永不返回，把并发槽永久占死。
+DEFAULT_RENDER_TIMEOUT_SECONDS = 60
+# 浏览器里同时保留的上下文数量上限：三个预设档位 + 最近用过的数字像素比。
+# 数字像素比是 1.00–4.00 两位小数的连续键，不限量会让 context 只增不减。
+MAX_CONTEXT_POOL_SIZE = 4
+# Jinja 模板的渲染计算挂到线程里也要限时，否则一个超大循环会把线程池占满
+DEFAULT_TEMPLATE_TIMEOUT_SECONDS = 10
+# 面板的「测试出图 / 字体预览 / 模板预览」必须与聊天出图分开排队：它们都是
+# 用户随手点的，一旦和真实消息抢同一个信号量，群聊就会「回图变慢」。
+DEFAULT_PROBE_CONCURRENCY = 1
+
 
 def resolve_scale(screenshot_options: ScreenshotOptions) -> tuple[str, float]:
     """把截图参数换算成（上下文池键, 实际像素比）。
@@ -214,6 +236,9 @@ class Text2ImgRender:
         concurrency: int = 2,
         executable_path: str | None = None,
         launch_args: list[str] | None = None,
+        render_timeout_seconds: float = DEFAULT_RENDER_TIMEOUT_SECONDS,
+        max_contexts: int = MAX_CONTEXT_POOL_SIZE,
+        probe_concurrency: int = DEFAULT_PROBE_CONCURRENCY,
     ):
         """
         Args:
@@ -224,6 +249,11 @@ class Text2ImgRender:
             concurrency: 同时进行的截图数量上限。
             executable_path: 自定义 Chromium 可执行文件路径。
             launch_args: 追加的 Chromium 启动参数。
+            render_timeout_seconds: 单次渲染的兜底超时；<=0 表示不设超时（不推荐，
+                页面卡住时并发槽会被永久占死）。
+            max_contexts: 浏览器里同时保留的上下文数量上限，超出按最久未用淘汰。
+            probe_concurrency: 面板试渲染（测试出图 / 字体预览 / 模板预览）的
+                独立并发数，与生产出图分开排队。
         """
         self.playwright: Playwright | None = None
         self.browser: Browser | None = None
@@ -234,8 +264,14 @@ class Text2ImgRender:
         self.no_sandbox = no_sandbox
         self.executable_path = executable_path
         self.launch_args = list(launch_args or [])
+        self.render_timeout_seconds = max(0.0, float(render_timeout_seconds))
+        self.max_contexts = max(1, int(max_contexts))
+        # 上下文的最近使用顺序：LRU 淘汰要用，dict 本身不保证「谁最久没用」
+        self._context_used: dict[str, float] = {}
         self._last_used = time.monotonic()
         self._sem = asyncio.Semaphore(max(1, int(concurrency)))
+        # 试渲染走单独的槽：面板点一下不该把聊天消息的出图挤到后面
+        self._probe_sem = asyncio.Semaphore(max(1, int(probe_concurrency)))
 
         if browsers_path:
             # Playwright 在启动 driver 时读取该环境变量，必须早于 launch 设置。
@@ -296,6 +332,11 @@ class Text2ImgRender:
             self.browser = await self.playwright.chromium.launch(
                 **self._launch_options()
             )
+            # 浏览器是新的，旧 context 全部失效：不清掉的话下一次同档位请求会
+            # 命中死对象，要等 new_page 抛 TargetClosedError 才走慢恢复
+            self.contexts.clear()
+            self._context_used.clear()
+            BROWSER_CONTEXTS.set(0)
             BROWSER_STARTS.inc()
             BROWSER_CONNECTED.set(1)
             logger.info(
@@ -305,6 +346,7 @@ class Text2ImgRender:
 
         # ensure context available for the specified level
         if level not in self.contexts:
+            await self._evict_contexts()
             factor = (
                 scale_factor
                 if scale_factor is not None
@@ -318,19 +360,58 @@ class Text2ImgRender:
             )
             BROWSER_CONTEXTS.set(len(self.contexts))
 
+        self._context_used[level] = time.monotonic()
         return self.contexts[level]
 
+    async def _evict_contexts(self) -> None:
+        """按最久未用淘汰多余的上下文，给新档位腾位置。
+
+        数字像素比是连续键（1.00–4.00 两位小数），不限量时每试一个新清晰度就多
+        一个常驻 ``BrowserContext``，内存只增不减。
+        """
+        while len(self.contexts) >= self.max_contexts:
+            oldest = min(
+                self.contexts,
+                key=lambda key: self._context_used.get(key, 0.0),
+            )
+            context = self.contexts.pop(oldest, None)
+            self._context_used.pop(oldest, None)
+            BROWSER_CONTEXTS.set(len(self.contexts))
+            if context is None:  # pragma: no cover - 防御
+                continue
+            try:
+                await context.close()
+                logger.debug(f"Evicted idle context for level '{oldest}'")
+            except Exception as exc:  # noqa: BLE001 - 淘汰失败不该打断渲染
+                logger.debug(f"Evict context for level '{oldest}' failed: {exc}")
+
     async def from_jinja_template(self, template: str, data: dict) -> tuple[str, str]:
+        """渲染 Jinja 模板。
+
+        ``SandboxedEnvironment`` 只拦属性访问，不拦循环：模板里写一个超大 ``range``
+        就能让事件循环同步阻塞数分钟，期间 AstrBot 的所有消息处理与健康检查全部停摆。
+        所以整段计算挂到线程里执行，并加一层兜底超时。
+
+        注意：超时只让调用方不再等待，线程里的渲染会自己跑完（Python 无法打断
+        正在执行的线程）。相比「整个事件循环被冻住」，这是可接受的代价；模板来自
+        用户自己或 AstrBot 内置，不是外部请求可控的输入。
+        """
         env = SandboxedEnvironment()
-        html = env.from_string(template).render(data)
+        template_obj = env.from_string(template)
+        html = await asyncio.wait_for(
+            asyncio.to_thread(template_obj.render, data),
+            timeout=DEFAULT_TEMPLATE_TIMEOUT_SECONDS,
+        )
         return await self.from_html(html)
 
     async def from_html(self, html: str) -> tuple[str, str]:
         html_file_path, abs_path = generate_data_path(
             suffix="html", namespace="rendered", data_dir=self.data_dir
         )
-        with open(html_file_path, "w", encoding="utf-8") as f:
-            f.write(html)
+        # 报告类 HTML 可达数 MB，同步写盘会占住事件循环
+        await asyncio.to_thread(
+            Path(html_file_path).write_text, html, encoding="utf-8"
+        )
         return html_file_path, abs_path
 
     def _resolve_viewport_size(
@@ -391,6 +472,7 @@ class Text2ImgRender:
             except Exception as e:
                 logger.debug(f"Close context for level '{level}' failed: {e}")
         self.contexts.clear()
+        self._context_used.clear()
         BROWSER_CONTEXTS.set(0)
 
         if self.browser is not None:
@@ -430,14 +512,55 @@ class Text2ImgRender:
         return False
 
     async def html2pic(
-        self, html_file_path: str, screenshot_options: ScreenshotOptions
+        self,
+        html_file_path: str,
+        screenshot_options: ScreenshotOptions,
+        *,
+        probe: bool = False,
     ) -> str:
-        """截图入口：并发限流 + 空闲时间戳更新。"""
-        async with self._sem:
+        """截图入口：并发限流 + 兜底超时 + 空闲时间戳更新。
+
+        Playwright 只给 ``page.goto`` 设了动作超时，``evaluate`` / ``set_viewport_size``
+        / ``screenshot`` 都可能永远不返回（页面里一个自循环就够）。没有整体超时时，
+        卡住的渲染会永久占住信号量，之后所有请求排队、插件看起来「还活着但不出图」。
+
+        Args:
+            probe: 面板的试渲染。走独立的信号量，避免和聊天消息抢并发槽。
+        """
+        semaphore = self._probe_sem if probe else self._sem
+        async with semaphore:
             self._last_used = time.monotonic()
-            result = await self._screenshot(html_file_path, screenshot_options)
-            self._last_used = time.monotonic()
+            try:
+                if self.render_timeout_seconds > 0:
+                    result = await asyncio.wait_for(
+                        self._screenshot(html_file_path, screenshot_options),
+                        timeout=self.render_timeout_seconds,
+                    )
+                else:  # pragma: no cover - 显式关闭超时才走这里
+                    result = await self._screenshot(html_file_path, screenshot_options)
+            except asyncio.TimeoutError as exc:
+                timeout_text = f"{self.render_timeout_seconds:g}"
+                logger.warning(
+                    f"html2pic: 渲染超过 {timeout_text}s 未完成，正在重建浏览器"
+                )
+                await self._rebuild_after_timeout()
+                raise RenderTimeoutError(
+                    f"渲染超时（>{timeout_text}s），"
+                    "页面可能在加载后一直有长任务，已重建浏览器"
+                ) from exc
+            finally:
+                self._last_used = time.monotonic()
             return result
+
+    async def _rebuild_after_timeout(self) -> None:
+        """超时后的 page/context 状态未知，整个丢弃重建。
+
+        重建失败只记日志：真正的失败原因是超时，这里再抛异常会把更有用的信息盖掉。
+        """
+        try:
+            await self.terminate()
+        except Exception as exc:  # noqa: BLE001 - 重建失败不该盖掉超时本身
+            logger.warning(f"html2pic: 超时后重建浏览器失败：{exc}")
 
     @staticmethod
     async def _content_height(page: Page) -> int:
@@ -484,9 +607,10 @@ class Text2ImgRender:
                 if level in self.contexts:
                     try:
                         await self.contexts[level].close()
-                    except Exception:
-                        pass
+                    except Exception as exc:  # noqa: BLE001 - 关不掉也要继续重建
+                        logger.debug(f"Close broken context failed: {exc}")
                     del self.contexts[level]
+                    self._context_used.pop(level, None)
                     BROWSER_CONTEXTS.set(len(self.contexts))
                 context = await self._ensure_context(level, scale_factor)
                 page = await context.new_page()
@@ -546,8 +670,9 @@ class Text2ImgRender:
                 await page.screenshot(path=result_path, **screenshot_kwargs)
             finally:
                 # Ensure the page is closed to free resources
-                await page.close()
-                page = None
+                if page is not None:
+                    await page.close()
+                    page = None
                 RENDER_ACTIVE_PAGES.dec()
 
             size = os.path.getsize(result_path)
@@ -561,9 +686,13 @@ class Text2ImgRender:
             logger.info(f"Rendered {html_file_path} to {result_path}")
             return result_path
         finally:
+            # 指标收尾放在最外层 finally 的第一段：page 关闭失败时也不能让
+            # RENDER_IN_PROGRESS 之类只增不减，否则监控上看不出真实并发
             if page is not None:
                 try:
                     await page.close()
+                except Exception as exc:  # noqa: BLE001 - 关不掉也要把指标记完
+                    logger.debug(f"html2pic: close page failed: {exc}")
                 finally:
                     RENDER_ACTIVE_PAGES.dec()
             if self.browser is None or not self.browser.is_connected():
