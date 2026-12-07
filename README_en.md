@@ -246,7 +246,7 @@ The plugin exposes the same text-to-image endpoint as upstream, and AstrBot has 
 For your own integrations (AstrBot calls these itself, so you rarely touch them):
 
 - `POST /text2img/generate` — body with `html`, or `tmpl` + `tmpldata`, plus optional `options`;
-  a single `html`/`tmpl` is capped at 4 MB (413 beyond that), and a render past the timeout returns 504 (safe to retry)
+  a single `html`/`tmpl` is capped at 12 MB (413 beyond that; AstrBot itself adds ~2.4 MB of syntax-highlight runtime per request), and a render past the timeout returns 504 (safe to retry)
 - `GET /text2img/data/{image_id}` — fetch images in JSON mode
 - `GET /healthz` — health check
 

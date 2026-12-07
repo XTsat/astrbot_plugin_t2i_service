@@ -11,7 +11,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, Response
 from jinja2.exceptions import SecurityError
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
 
 from .logger import get_logger as _get_logger
 from .metrics import (
@@ -27,7 +27,7 @@ from .metrics import (
     RATE_LIMIT_REJECTIONS,
     RENDER_INPUT_BYTES,
 )
-from .render import ScreenshotOptions, Text2ImgRender
+from .render import MAX_RENDER_SOURCE_BYTES, ScreenshotOptions, Text2ImgRender
 from .storage import create_image_storage
 from .util import cleanup_expired_files
 
@@ -107,14 +107,9 @@ async def observe_http_requests(request: fastapi.Request, call_next):
             )
 
 
-# 单次渲染能接受的 HTML/模板字节数上限。uvicorn/FastAPI 默认不限制请求体，
-# 一条几十 MB 的 HTML 会把渲染槽占住很久；插件模式那边是同一个数值。
-MAX_RENDER_SOURCE_BYTES = 4 * 1024 * 1024
-
-
 class GenerateRequest(BaseModel):
-    html: str | None = Field(default=None, max_length=MAX_RENDER_SOURCE_BYTES)
-    tmpl: str | None = Field(default=None, max_length=MAX_RENDER_SOURCE_BYTES)
+    html: str | None = None
+    tmpl: str | None = None
     tmplname: str | None = None
     tmpldata: dict | None = None
     options: ScreenshotOptions | None = None
@@ -249,6 +244,19 @@ async def text2img(request: GenerateRequest):
         )
 
     is_json_return = request.json or False
+    # 与插件模式同一个上限、同样回 413：pydantic 的 max_length 数的是字符，
+    # 中文模板按字节算会大 3 倍，这里统一按 UTF-8 字节判
+    source_text = request.tmpl or request.html or ""
+    if len(source_text.encode("utf-8")) > MAX_RENDER_SOURCE_BYTES:
+        limit_mb = MAX_RENDER_SOURCE_BYTES // (1024 * 1024)
+        return JSONResponse(
+            status_code=413,
+            content={
+                "code": 1,
+                "message": f"html/tmpl 超过 {limit_mb} MB 上限",
+                "data": {},
+            },
+        )
     if request.tmpl or request.tmplname:
         if request.tmpl:
             tmpl = request.tmpl

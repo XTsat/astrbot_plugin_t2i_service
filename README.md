@@ -246,7 +246,8 @@
 需要自己调用时（AstrBot 会自动调用，一般不操心）：
 
 - `POST /text2img/generate` —— 请求体带 `html`，或 `tmpl` + `tmpldata`，可选 `options`；
-  单次 `html`/`tmpl` 上限 4 MB（超出回 413），渲染超过「单次渲染超时」回 504（可直接重试）
+  单次 `html`/`tmpl` 上限 12 MB（超出回 413；AstrBot 每次出图会自带约 2.4 MB 的代码高亮运行时，
+  正常模板远用不到这个量级），渲染超过「单次渲染超时」回 504（可直接重试）
 - `GET /text2img/data/{image_id}` —— JSON 模式下取回图片
 - `GET /healthz` —— 健康检查
 

@@ -185,6 +185,11 @@ DEFAULT_TEMPLATE_TIMEOUT_SECONDS = 10
 # 面板的「测试出图 / 字体预览 / 模板预览」必须与聊天出图分开排队：它们都是
 # 用户随手点的，一旦和真实消息抢同一个信号量，群聊就会「回图变慢」。
 DEFAULT_PROBE_CONCURRENCY = 1
+# 单次渲染能接受的 HTML/模板字节数上限（插件与独立服务共用这一份）。
+# 注意 AstrBot 每次出图都会把 2.4MB 的代码高亮运行时内联进 tmpl（见它的
+# network_strategy.inject_shiki_runtime），所以 4MB 这种量级只剩 1.6MB 余量，
+# 模板里再内联几张图就会被误伤；这里给到 12MB，仍低于 aiohttp 的 16MB 兜底。
+MAX_RENDER_SOURCE_BYTES = 12 * 1024 * 1024
 
 
 def resolve_scale(screenshot_options: ScreenshotOptions) -> tuple[str, float]:

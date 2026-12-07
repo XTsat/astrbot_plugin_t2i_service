@@ -33,6 +33,7 @@ from t2i_core.metrics import (
     RENDER_REQUESTS,
 )
 from t2i_core.render import (
+    MAX_RENDER_SOURCE_BYTES,
     PlaywrightNotInstalledError,
     RenderTimeoutError,
     ScreenshotOptions,
@@ -105,9 +106,6 @@ PORT_BIND_RETRY_SECONDS = 6.0
 PORT_BIND_RETRY_INTERVAL = 0.5
 # 模板预览图的 jpeg 质量：够看清排版细节，又不至于让面板里一次拉好几兆
 TEMPLATE_PREVIEW_QUALITY = 72
-# 单次渲染能接受的 HTML/模板字节数上限：超过它先回 413，别让一条超大请求
-# 把并发槽占满几十秒（aiohttp 的 16MB 只是「别把内存打爆」的兜底）
-MAX_RENDER_SOURCE_BYTES = 4 * 1024 * 1024
 
 
 def _server_registry() -> dict[str, "T2IHttpServer"]:
