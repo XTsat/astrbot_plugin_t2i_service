@@ -174,7 +174,8 @@
           "running": "进行中",
           "done": "已完成",
           "failed": "失败",
-          "error": "失败"
+          "error": "失败",
+          "idle": "空闲"
         },
         "preparing": "准备中"
       },
@@ -301,11 +302,13 @@
         "armDeleteMany": "再点一次删除「{name}」的 {count} 个字体文件",
         "armDownload": "再点一次开始下载 {count} 个字体家族",
         "armDeleteShared": "再点一次删除「{name}」的 {count} 个字体文件；{affected} 还在用，删掉后它们会缺字体。只想删其中某个字体的话，到下面「单个字体家族」里手动删掉 {shared}",
-        "armDeleteFamilyShared": "再点一次删除「{name}」的 {count} 个字体文件；{affected} 还在用，删掉后它们会缺字体"
+        "armDeleteFamilyShared": "再点一次删除「{name}」的 {count} 个字体文件；{affected} 还在用，删掉后它们会缺字体",
+        "pollGaveUp": "进度查询连续失败，已解除按钮锁定；任务可能仍在后台运行"
       },
       "error": {
         "generic": "请求失败，请查看 AstrBot 日志",
-        "noBridge": "没有检测到 AstrBot 插件页面桥，请从 WebUI 的插件页面打开本页。"
+        "noBridge": "没有检测到 AstrBot 插件页面桥，请从 WebUI 的插件页面打开本页。",
+        "timeout": "请求超时，请稍后重试或查看 AstrBot 日志"
       },
       "link": {
         "copied": "链接已复制，可以用新标签页打开",
@@ -323,7 +326,7 @@
         "save": "保存并生效",
         "saving": "保存中…",
         "alt": "出图样张",
-        "current": "当前生效：{type} · 清晰度 {scale}x · {quality} · 整页截图 {fullPage}",
+        "current": "当前生效：{type} · 清晰度 {scale}x · 外部调用 {externalScale}x · {quality} · 整页截图 {fullPage}",
         "caption": "本次测试：{type} · 清晰度 {scale}x · {quality} · {size} · 约 {kb} KB",
         "saved": "已保存：{type} · 清晰度 {scale}x · 质量 {quality}，后续出图立即生效",
         "invalid": "清晰度与质量都要填数字",
@@ -338,7 +341,11 @@
         "fullPageAria": "整页截图",
         "fullPageHint": "关闭后只截可视区域，长文本可能被截断",
         "on": "开",
-        "off": "关"
+        "off": "关",
+        "externalScaleLabel": "外部插件出图清晰度（像素倍数）",
+        "externalScaleAria": "外部插件出图清晰度（像素倍数）",
+        "externalScaleHint": "第三方插件直连出图用，默认 1 倍",
+        "invalidExternal": "外部出图清晰度要填数字"
       }
     }
   }

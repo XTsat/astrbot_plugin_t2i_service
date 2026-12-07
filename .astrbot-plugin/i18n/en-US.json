@@ -174,7 +174,8 @@
           "running": "Running",
           "done": "Finished",
           "failed": "Failed",
-          "error": "Failed"
+          "error": "Failed",
+          "idle": "Idle"
         },
         "preparing": "Preparing"
       },
@@ -301,11 +302,13 @@
         "armDeleteMany": "Click again to delete the {count} font files of {name}",
         "armDownload": "Click again to download {count} font families",
         "armDeleteShared": "Click again to delete {count} file(s) of “{name}”. {affected} still use them and will miss fonts. To remove a single font instead, delete {shared} from the family list below",
-        "armDeleteFamilyShared": "Click again to delete {count} file(s) of “{name}”. {affected} still use them and will miss fonts"
+        "armDeleteFamilyShared": "Click again to delete {count} file(s) of “{name}”. {affected} still use them and will miss fonts",
+        "pollGaveUp": "Progress polling kept failing, so buttons are unlocked. The task may still be running in the background."
       },
       "error": {
         "generic": "Request failed, see the AstrBot log",
-        "noBridge": "The AstrBot plugin page bridge was not found. Open this page from the plugin page in the WebUI."
+        "noBridge": "The AstrBot plugin page bridge was not found. Open this page from the plugin page in the WebUI.",
+        "timeout": "Request timed out. Retry later or check the AstrBot log."
       },
       "link": {
         "copied": "Link copied — you can open it in a new tab",
@@ -323,7 +326,7 @@
         "save": "Save and apply",
         "saving": "Saving…",
         "alt": "Render sample",
-        "current": "In effect: {type} · sharpness {scale}x · {quality} · full page {fullPage}",
+        "current": "Now in effect: {type} · scale {scale}x · external {externalScale}x · {quality} · full page {fullPage}",
         "caption": "This test: {type} · sharpness {scale}x · {quality} · {size} · about {kb} KB",
         "saved": "Saved: {type} · sharpness {scale}x · quality {quality}; later renders use it right away",
         "invalid": "Sharpness and quality must be numbers",
@@ -338,7 +341,11 @@
         "fullPageAria": "Full-page capture",
         "fullPageHint": "When off, only the visible area is captured and long text may be cut off",
         "on": "on",
-        "off": "off"
+        "off": "off",
+        "externalScaleLabel": "External plugin scale (pixel factor)",
+        "externalScaleAria": "External plugin scale (pixel factor)",
+        "externalScaleHint": "Used by third-party plugins calling the API directly; 1x by default",
+        "invalidExternal": "External scale must be a number"
       }
     }
   }

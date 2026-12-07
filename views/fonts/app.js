@@ -122,6 +122,12 @@ const state = {
   // 等字体弹窗做决定的那次「应用」：{ name, button, fonts }
   pendingApply: null,
   jobSig: "",
+  // 进度轮询连续失败次数：用于「网络抖一下就把按钮锁死」的兜底
+  pollFailures: 0,
+  // 二级栏位当前选中项：整页刷新后要恢复，不能每次都弹回第一项
+  subtab: "",
+  // 模板清单正在加载时又来了一次 force 刷新，加载结束后要补一次
+  t2iDirty: false,
 };
 
 // ---------------------------------------------------------------- 桥与 i18n
@@ -369,6 +375,30 @@ function fail(error) {
   return null;
 }
 
+/**
+ * 每次请求的超时（毫秒）。渲染类接口要等 Chromium 出图，给得宽一些。
+ * 没有超时的话，后端一旦卡住（例如渲染卡死），按钮会永远停在「出图中…」。
+ */
+const REQUEST_TIMEOUT_MS = 20000;
+const RENDER_TIMEOUT_MS = 90000;
+
+function timeoutFor(endpoint) {
+  return /render\/|specimen|preview/.test(endpoint)
+    ? RENDER_TIMEOUT_MS
+    : REQUEST_TIMEOUT_MS;
+}
+
+/** 给 promise 套一个超时：超时后抛错，调用方的 finally 才能把按钮恢复。 */
+function withTimeout(promise, ms) {
+  let timer = 0;
+  const timeout = new Promise((_resolve, reject) => {
+    timer = setTimeout(() => {
+      reject(new Error(t("error.timeout", "请求超时，请稍后重试或查看 AstrBot 日志")));
+    }, ms);
+  });
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+}
+
 async function callBridge(method, endpoint, payload) {
   const api = bridge();
   if (!api || typeof api.apiGet !== "function") {
@@ -380,7 +410,10 @@ async function callBridge(method, endpoint, payload) {
   }
   try {
     const send = method === "get" ? api.apiGet : api.apiPost;
-    return await send.call(api, endpoint, payload);
+    return await withTimeout(
+      Promise.resolve(send.call(api, endpoint, payload)),
+      timeoutFor(endpoint),
+    );
   } catch (error) {
     return fail(error);
   }
@@ -474,6 +507,10 @@ async function load() {
   setRefreshBusy(true);
   try {
     const data = await apiGet("fonts/list");
+    // 主界面必须露出来：错误条、「重试」按钮、版本横幅都在 <main> 里，
+    // 不显示 main 的话用户只会看到一个永远在转的「正在连接插件…」
+    els.boot.hidden = true;
+    els.app.hidden = false;
     if (!data) {
       // 请求失败走错误条；接口本身不存在（旧 AstrBot）走版本横幅
       if (state.lastError) showLoadError(state.lastError);
@@ -484,8 +521,6 @@ async function load() {
     els.loadError.hidden = true;
     state.data = data;
     state.job = data.status && data.status.job ? data.status.job : state.job;
-    els.boot.hidden = true;
-    els.app.hidden = false;
     renderAll();
   } finally {
     setRefreshBusy(false);
@@ -525,14 +560,34 @@ function renderProjectTabs(upstream) {
     .join("");
   for (const button of container.querySelectorAll(".subtab")) {
     button.addEventListener("click", () => activateSubtab(button.id.replace("subtab-", "")));
+    button.addEventListener("keydown", (event) => {
+      // 顶层 tab 支持方向键，二级栏位也补上，键盘用户不该只能用鼠标
+      const buttons = [...container.querySelectorAll(".subtab")];
+      const index = buttons.indexOf(button);
+      let next = index;
+      if (event.key === "ArrowRight") next = (index + 1) % buttons.length;
+      else if (event.key === "ArrowLeft") next = (index - 1 + buttons.length) % buttons.length;
+      else if (event.key === "Home") next = 0;
+      else if (event.key === "End") next = buttons.length - 1;
+      else return;
+      event.preventDefault();
+      const target = buttons[next];
+      activateSubtab(target.id.replace("subtab-", ""));
+      target.focus();
+    });
   }
-  activateSubtab(entries[0].id);
+  // 记住用户选的那一栏：刷新（下载完成、删字体）后不该把人弹回第一项
+  const keep = entries.some((entry) => entry.id === state.subtab)
+    ? state.subtab
+    : entries[0].id;
+  activateSubtab(keep);
 }
 
 /** 二级栏位切换：面板与按钮按 subtab-<id> / panel-<id> 配对，加栏位只改上面那份 entries。 */
 function activateSubtab(name) {
   const container = els.upstreamTabs;
   if (!container) return;
+  state.subtab = name;
   const panels = { project: els.projectPanel, "t2i-fonts": els.t2iFontsPanel };
   for (const button of container.querySelectorAll(".subtab")) {
     const id = button.id.replace("subtab-", "");
@@ -639,17 +694,22 @@ function renderStats(status) {
 
 /** 已装家族的选择条：点选后只对比这几个，没选就是全部。 */
 function renderSpecimenPicker() {
+  // 去重与「还在不在」的判断都用 Set：几百个字体文件时 includes 的 O(n²) 会明显卡顿
+  const seen = new Set();
   const names = [];
   for (const item of state.data.installed) {
     for (const name of item.families || []) {
       const text = String(name).trim();
-      if (text && !names.includes(text)) names.push(text);
+      if (text && !seen.has(text)) {
+        seen.add(text);
+        names.push(text);
+      }
     }
   }
   names.sort((a, b) => a.localeCompare(b));
   // 字体被删掉后，残留的选中项要一起清掉
   for (const name of [...state.specimenPicked]) {
-    if (!names.includes(name)) state.specimenPicked.delete(name);
+    if (!seen.has(name)) state.specimenPicked.delete(name);
   }
   els.specimenPicker.hidden = names.length === 0;
   els.specimenPicker.innerHTML = names
@@ -1079,6 +1139,9 @@ function renderJob(job) {
 
 // ---------------------------------------------------------------- 任务轮询
 
+// 连续多少次进度查询失败后解锁按钮（1.2s 一次 → 约 6 秒）
+const MAX_POLL_FAILURES = 5;
+
 function stopPolling() {
   clearTimeout(state.pollTimer);
   state.pollTimer = 0;
@@ -1091,7 +1154,22 @@ function schedulePoll() {
 
 async function pollJob() {
   const data = await apiGet("fonts/job");
-  if (!data) return;
+  if (!data) {
+    // 一次网络抖动不该让所有按钮永久禁用：继续重试，连续失败到上限才解锁并提示
+    state.pollFailures = (state.pollFailures || 0) + 1;
+    if (state.pollFailures >= MAX_POLL_FAILURES) {
+      state.pollFailures = 0;
+      setBusy(false);
+      toast(
+        t("toast.pollGaveUp", "进度查询连续失败，已解除按钮锁定；任务可能仍在后台运行"),
+        "err",
+      );
+      return;
+    }
+    schedulePoll();
+    return;
+  }
+  state.pollFailures = 0;
   const job = data.job;
   renderJob(job);
   // 后端新任务先落 idle、后台协程起来才置 running，只认 running 会在第一次轮询就误判结束
@@ -1119,6 +1197,9 @@ async function startJob(endpoint, body, okMessage, marks) {
     toast(t("toast.busy", "已有任务在进行中，请等待完成"), "err");
     return;
   }
+  // 先上锁再发请求：请求期间 busy 还是 false 的话，连点两下就会发两个 POST，
+  // 后端只能拒绝第二个，用户会看到一条莫名其妙的「已有任务在进行中」
+  setBusy(true);
   // 先记下这次下载覆盖哪些卡，任务一开跑就能在对应的卡里出进度
   state.jobKeys = new Set((marks && marks.keys) || []);
   state.jobTemplate = (marks && marks.template) || "";
@@ -1126,9 +1207,9 @@ async function startJob(endpoint, body, okMessage, marks) {
   if (!data) {
     state.jobKeys = new Set();
     state.jobTemplate = "";
+    setBusy(false);
     return;
   }
-  setBusy(true);
   renderJob(data.job);
   toast(okMessage || t("toast.started", "任务已开始"));
   schedulePoll();
@@ -1648,7 +1729,7 @@ function t2iFacts(item) {
 
 function t2iShotHtml(name, shot) {
   if (shot.status === "ready" && shot.image) {
-    return `<img data-zoom="${escapeHtml(name)}" src="${shot.image}" alt="${escapeHtml(
+    return `<img data-zoom="${escapeHtml(name)}" src="${escapeHtml(shot.image)}" alt="${escapeHtml(
       t2iLabel({ name }),
     )}" loading="lazy" />`;
   }
@@ -1839,9 +1920,14 @@ async function pumpT2iQueue() {
 }
 
 async function loadT2iTemplates({ force = false } = {}) {
-  if (state.t2iLoading) return;
+  if (state.t2iLoading) {
+    // 保存后立刻刷新时，首屏那次请求可能还在飞：丢掉这次刷新会让卡片一直是旧内容
+    if (force) state.t2iDirty = true;
+    return;
+  }
   if (state.t2i && !force) return;
   state.t2iLoading = true;
+  state.t2iDirty = false;
   try {
     const data = await apiGet("templates/list");
     if (!data) {
@@ -1862,6 +1948,10 @@ async function loadT2iTemplates({ force = false } = {}) {
     }
   } finally {
     state.t2iLoading = false;
+    if (state.t2iDirty) {
+      state.t2iDirty = false;
+      await loadT2iTemplates({ force: true });
+    }
   }
 }
 
@@ -2071,6 +2161,11 @@ async function applyT2iTemplate(name, button, options) {
 /** 新建 / 编辑共用一个弹窗：编辑时名字锁死（名字即文件名，改名等于另建一个）。 */
 async function openT2iEditor(name) {
   if (!els.t2iEditor) return;
+  if (els.t2iEditor.open) {
+    // 双击两张卡的「编辑」时，第二次 showModal 会抛 InvalidStateError；
+    // 先关掉旧弹窗（同时复位它的状态），再按新目标重新打开
+    closeT2iEditor();
+  }
   state.t2iEditing = name || "";
   const editing = Boolean(name);
   fillT2iEditorSources();
@@ -2199,7 +2294,7 @@ async function previewT2iDraft() {
     )}</span>`;
     return;
   }
-  els.t2iEditorPreviewBody.innerHTML = `<img src="${data.image}" alt="${escapeHtml(
+  els.t2iEditorPreviewBody.innerHTML = `<img src="${escapeHtml(data.image)}" alt="${escapeHtml(
     t("t2i.previewPaneAlt", "模板预览"),
   )}" />`;
 }
@@ -2376,6 +2471,7 @@ function closeT2iZoom() {
 
 function bindT2i() {
   if (els.t2iGrid) {
+    // 一处委托处理所有卡片内的点击：分两个监听器时，后续再加动作容易双触发
     els.t2iGrid.addEventListener("click", async (event) => {
       const zoom = event.target.closest("[data-zoom]");
       if (zoom) {
@@ -2388,11 +2484,10 @@ function bindT2i() {
         return;
       }
       const apply = event.target.closest("button[data-apply]");
-      if (apply) await applyT2iTemplate(apply.dataset.apply, apply);
-    });
-  }
-  if (els.t2iGrid) {
-    els.t2iGrid.addEventListener("click", async (event) => {
+      if (apply) {
+        await applyT2iTemplate(apply.dataset.apply, apply);
+        return;
+      }
       const edit = event.target.closest("button[data-edit]");
       if (edit) await openT2iEditor(edit.dataset.edit);
     });

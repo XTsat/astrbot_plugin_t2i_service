@@ -7,7 +7,7 @@
     <link rel="stylesheet" href="./style.css" />
   </head>
   <body>
-    <div id="boot" class="boot">
+    <div id="boot" class="boot" role="status" aria-live="polite">
       <span class="spinner"></span>
       <span data-i18n="boot">正在连接插件…</span>
     </div>
@@ -34,7 +34,7 @@
         </div>
       </header>
 
-      <div id="load-error" class="alert danger" hidden>
+      <div id="load-error" class="alert danger" role="alert" aria-live="assertive" hidden>
         <span class="alert-text" id="load-error-text"></span>
         <button class="ghost" id="btn-retry" data-i18n="action.retry">重试</button>
       </div>
@@ -486,7 +486,7 @@
 
     </main>
 
-    <div id="toast" class="toast" hidden></div>
+    <div id="toast" class="toast" role="alert" aria-live="assertive" hidden></div>
     <dialog id="t2i-editor" class="t2i-editor">
       <form id="t2i-editor-form" novalidate>
         <h2 id="t2i-editor-title" data-i18n="t2i.createTitle">新建模板</h2>
