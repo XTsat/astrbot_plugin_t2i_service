@@ -1,4 +1,5 @@
 <div align="center">
+<img src="logo.png" alt="AstrBot 文转图服务 (T2I Service)" width="160" />
 <h1>AstrBot 文转图服务 (T2I Service)</h1>
 <p><strong>在 AstrBot 进程内提供 HTML/模板转图片渲染服务，可作为 AstrBot 的文转图端点，无需再单独部署容器</strong></p>
 <p><sub>文转图 &nbsp;&nbsp; t2i &nbsp;&nbsp; 渲染 &nbsp;&nbsp; text2image</sub></p>

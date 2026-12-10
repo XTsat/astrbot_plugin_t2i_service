@@ -46,4 +46,4 @@
 - [ ] 本地测试：`python -m pytest tests -q` 与 `python -m compileall -q main.py t2i_core t2i_plugin service tests` 通过
 - [ ] README：中文版先落，再同步 `README_en.md`
 
-不适用项：`@register` 版本号同步（本项目不用 `@register`）、README 头部 `logo.png`（暂无图标）、新建项目「未自行创建 `LICENSE`」（本仓库是 fork，`LICENSE` / `NOTICE` 必须保留）。
+不适用项：`@register` 版本号同步（本项目不用 `@register`）、新建项目「未自行创建 `LICENSE`」（本仓库是 fork，`LICENSE` / `NOTICE` 必须保留）。

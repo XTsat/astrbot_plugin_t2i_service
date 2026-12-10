@@ -28,7 +28,7 @@
 | `pyproject.toml` | 可选 | 开发/独立服务依赖与 pytest 配置 |
 | `requirements-standalone.txt` | 可选 | 独立服务额外依赖 |
 | `Dockerfile` + `.github/workflows/` | 可选 | 独立服务镜像与「测试 + 发布镜像」CI |
-| `logo.png` | ⚠️ 暂无 | AstrBot 的图标文件名固定为 `logo.png`；缺失只是 WebUI 无图标，不影响加载 |
+| `logo.png` | ✅ | AstrBot 的图标文件名固定为 `logo.png`，同时用作 WebUI 插件图标与 README 头部图标 |
 | `uv.lock` | ⚠️ 滞后 | 当前与依赖声明不同步，**不作为安装依据**；需要时重新生成 |
 
 ## 项目结构

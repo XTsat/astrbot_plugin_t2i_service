@@ -1,4 +1,5 @@
 <div align="center">
+<img src="logo.png" alt="AstrBot T2I Service" width="160" />
 <h1>AstrBot T2I Service</h1>
 <p><strong>HTML/template to image rendering inside the AstrBot process, ready to serve as AstrBot's text-to-image endpoint with no extra container; includes Chromium download, status detection and orphan-process cleanup.</strong></p>
 <p><sub>text2image &nbsp;&nbsp; t2i &nbsp;&nbsp; rendering</sub></p>
